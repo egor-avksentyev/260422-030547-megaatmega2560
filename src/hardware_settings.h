@@ -906,17 +906,20 @@ const EqPreset eqPresets[EQ_COUNT] = {
 #define HOME_IDLE_TIMEOUT_MS 10000
 
 #define HOME_IDLE_STATUS_FONT u8g2_font_ncenB08_tr
-#define HOME_IDLE_STATUS_Y 8 // Baseline строки статуса (источник / "Pathfinder" / напряжение)
+#define HOME_IDLE_STATUS_Y 8 // Baseline строки статуса (источник / напряжение)
 #define HOME_IDLE_SOURCE_X 2 // Источник — прижат к левому краю
 #define HOME_IDLE_PATHFINDER_CENTER_X 64 // "Pathfinder" — по центру экрана
+// "Pathfinder" — на 5px ниже источника/напряжения (прямое требование пользователя 2026-11-09),
+// не на общем HOME_IDLE_STATUS_Y
+#define HOME_IDLE_PATHFINDER_Y (HOME_IDLE_STATUS_Y + 5)
 #define HOME_IDLE_VOLTAGE_RIGHT_X 126 // Напряжение — прижато к правому краю (выравнивание по реальной ширине текста)
-#define HOME_IDLE_HAIRLINE_Y 10 // Тонкая линия под строкой статуса
 
 #define HOME_IDLE_UNIT_FONT u8g2_font_ncenB08_tr
-// Baseline строки единиц (dB/%/dB) — было 18, потом 21 (ещё залезало на HOME_IDLE_HAIRLINE_Y=10),
-// теперь ещё ниже: надпись "BYPASS" внизу экрана убрана (см. выше), освободившееся место отдано
-// под более свободную компоновку шкал — весь блок (единицы/деления/числа) сдвинут вниз на
-// одну и ту же величину (+5px относительно прежних значений), чтобы остаться визуально связным
+// Baseline строки единиц (dB/%/dB) — было 18, потом 21 (залезало на линию под строкой статуса,
+// с тех пор убранную), теперь ещё ниже: надпись "BYPASS" внизу экрана убрана (см. выше),
+// освободившееся место отдано под более свободную компоновку шкал — весь блок
+// (единицы/деления/числа) сдвинут вниз на одну и ту же величину (+5px относительно прежних
+// значений), чтобы остаться визуально связным
 #define HOME_IDLE_UNIT_Y 26
 #define HOME_IDLE_BASS_UNIT_X 24
 #define HOME_IDLE_VOLUME_UNIT_X 64

@@ -81,14 +81,12 @@ void drawHomeIdleScreen(int bassValue, int highValue, int volumePercent) {
   u8g2.setCursor(HOME_IDLE_SOURCE_X, HOME_IDLE_STATUS_Y);
   u8g2.print(sourceName);
 
-  printCentered(HOME_IDLE_PATHFINDER_CENTER_X, HOME_IDLE_STATUS_Y, "Pathfinder");
+  printCentered(HOME_IDLE_PATHFINDER_CENTER_X, HOME_IDLE_PATHFINDER_Y, "Pathfinder");
 
   char voltageText[8];
   snprintf(voltageText, sizeof(voltageText), "%dV", cachedMainsVoltage());
   u8g2.setCursor(HOME_IDLE_VOLTAGE_RIGHT_X - u8g2.getStrWidth(voltageText), HOME_IDLE_STATUS_Y);
   u8g2.print(voltageText);
-
-  u8g2.drawHLine(2, HOME_IDLE_HAIRLINE_Y, 124);
 
   // --- Единицы измерения — одной строкой НАД шкалами (не под каждым числом — см. правку
   // пользователя 2026-11-08: "сами единицы измерения... все на одной линии находятся сверху") ---
