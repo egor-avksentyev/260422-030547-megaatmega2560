@@ -101,9 +101,13 @@ static void executeWebJump(int index) {
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     exitNowPlayingToMenu();
   } else {
-    // 'J' это явный прыжок в конкретный пункт с кнопа — всегда реально выполняется (как
-    // Mute/Power), а не просто "будит" Home-idle (см. main.h); возврат игнорируем намеренно
-    touchUserActivityAndWake();
+    touchUserActivity();
+    if (homeIdleActive) {
+      // 'J' не входит в список явных "войти в меню" действий (прямое требование пользователя
+      // 2026-11-09 — только средний клик энкодера / Enter с пульта / 'E' с кнопа) — пока
+      // показан Home-idle, прыжок просто игнорируется, как и остальная не-Enter навигация
+      return;
+    }
   }
   if (powerOff || isMuted) {
     return;
@@ -124,7 +128,6 @@ static void executeWebJump(int index) {
 // RC5, у этого канала нет проблемы "то же физическое нажатие пришло дважды кадрами", каждая
 // строка CMD: — уже одно осознанное действие с браузерной стороны (см. web_control.cpp)
 static void executeWebCommand(char letter) {
-  bool justWokeHome = false; // См. main.h — остаётся false на ветке Now Playing ниже, ей неактуально
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     // Тот же гейт, что в remote_control.cpp/encoder.cpp — Enter выпускает в меню, Mute/Power
     // работают всегда, Up/Down тоже пропущены (регулировка громкости с веб-страницы во время
@@ -139,19 +142,27 @@ static void executeWebCommand(char letter) {
       return;
     }
   } else {
-    justWokeHome = touchUserActivityAndWake();
+    touchUserActivity();
+    if (homeIdleActive) {
+      if (letter == 'E') {
+        // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
+        // пользователя 2026-11-09) — R/L/U/D/S сюда не относятся, см. ниже
+        exitHomeIdleToMenu();
+      }
+      // Mute/Power — исключение, применяются сразу независимо от Home-idle, как и на Now
+      // Playing выше. 'E' сам только что показал карусель (если было что показывать) и дальше
+      // НЕ применяется ещё и как обычный Enter — иначе одна команда сразу вела бы внутрь
+      // конкретной настройки, минуя карусель. Всё остальное просто игнорируется
+      if (letter != 'M' && letter != 'P') {
+        return;
+      }
+    }
   }
 
   if (powerOff && letter != 'P') {
     return;
   }
   if (isMuted && letter != 'M' && letter != 'P') {
-    return;
-  }
-  // Эта команда только разбудила Home-idle (см. main.h) — не применяем её ещё и как обычную
-  // команду, тем же принципом, что уже применяется к пульту (remote_control.cpp). Mute/Power —
-  // исключение, те всегда применяются сразу
-  if (justWokeHome && letter != 'M' && letter != 'P') {
     return;
   }
 

@@ -43,17 +43,17 @@ void checkBypassButton() {
       settings[4] = (settings[4] == 0) ? 1 : 0;
       applyBypassState();
       triggerBypassAnim();
-      // Bypass — физическая кнопка, всегда применяется сразу, независимо от Home-idle (см.
-      // main.h) — как и Mute/Power, это осознанная, всегда-действующая функция, не просто
-      // навигация. Если Home-idle был показан, touchUserActivityAndWake() сам его разбудит и
-      // перерисует (уже с новым, только что применённым состоянием Bypass) — тогда свою
-      // собственную перерисовку ниже пропускаем, не дублируем
-      bool justWokeHome = touchUserActivityAndWake();
+      // Bypass — физическая кнопка, не входит в список явных "войти в меню" действий (прямое
+      // требование пользователя 2026-11-09) — НЕ выводит из Home-idle, просто сбрасывает его
+      // таймер простоя. Если Home-idle сейчас показан, собственную перерисовку ниже пропускаем —
+      // homeIdleUpdateLive() (main.cpp) сам отразит новое состояние Bypass на следующем же
+      // 100мс тике, читая settings[4] напрямую
+      touchUserActivity();
       // Перерисовываем экран, чтобы кнопка отражалась независимо от того, что на
       // экране в момент нажатия: надпись "bypass" в карусели меню или toggle switch
       // на экране настроек самого пункта "Bypass". Пока включён Mute, экран занят его
       // непрерывной анимацией (см. main.cpp) — реле всё равно переключаем, а экран не трогаем
-      if (!justWokeHome && !isMuted) {
+      if (!homeIdleActive && !isMuted) {
         if (inSettingsMode && menuItems[currentMenuItem] == "Bypass") {
           drawToggleSwitch(settings[4] == 1);
         } else if (!inSettingsMode) {

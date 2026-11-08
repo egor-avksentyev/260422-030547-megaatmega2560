@@ -124,7 +124,7 @@ void drawHomeIdleScreen(int bassValue, int highValue, int volumePercent) {
 
   char volumeText[5];
   snprintf(volumeText, sizeof(volumeText), "%d", volumePercent);
-  u8g2.setFont(HOME_IDLE_VOLUME_VALUE_FONT);
+  u8g2.setFont(HOME_IDLE_VALUE_FONT); // Тот же шрифт, что у Bass/High — см. hardware_settings.h
   printCentered(HOME_IDLE_VOLUME_VALUE_X, HOME_IDLE_GAUGE_VALUE_Y, volumeText);
 
   // --- Bypass — целиком показан/скрыт, без полутонов (монохромный экран, прямое требование

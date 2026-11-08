@@ -287,9 +287,8 @@ void powerOnDevices() {
   // играет", даже если PLAY:1 от ESP32 придёт очень быстро (см. resetNowPlayingEdgeState())
   resetNowPlayingEdgeState();
   // Само включение — уже активность: таймер простоя Home-idle стартует заново, а не с
-  // устаревшего значения (homeIdleActive тут и так уже false, пока ждали включения — см.
-  // touchUserActivityAndWake() в main.h)
-  touchUserActivityAndWake();
+  // устаревшего значения (см. touchUserActivity() в main.h)
+  touchUserActivity();
 
   // Включение всех подключенных устройств
   u8g2.setPowerSave(0); // Включаем дисплей

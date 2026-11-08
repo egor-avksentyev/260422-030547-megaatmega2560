@@ -2,7 +2,7 @@
 
 // ============================================================================
 // home_idle_screen.h — экран простоя (см. HOME_IDLE_TIMEOUT_MS в hardware_settings.h и
-// touchUserActivityAndWake() в main.h): Bass/High/Volume круговыми делениями (как у
+// touchUserActivity()/exitHomeIdleToMenu() в main.h): Bass/High/Volume круговыми делениями (как у
 // NeoPixel-колец, но на OLED), строка статуса (источник/"Pathfinder"/напряжение) и индикатор
 // Bypass. Редрав — только когда что-то реально изменилось (см. homeIdleUpdateLive() в .cpp),
 // без собственного постоянного таймера перерисовки.

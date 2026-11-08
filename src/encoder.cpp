@@ -55,9 +55,10 @@ void checkEncoderButton() {
       wasPressed = isPressed;
       return;
     }
-    if (touchUserActivityAndWake()) {
-      // Этот клик только разбудил Home-idle (см. main.h) — не входим/выходим из настроек
-      // этим же нажатием, иначе один клик делал бы сразу два разных действия подряд
+    if (exitHomeIdleToMenu()) {
+      // Клик энкодера — один из трёх явных способов попасть в меню из Home-idle (см. main.h) —
+      // но это же нажатие дальше не входит/выходит из настроек ещё и как обычный клик, иначе
+      // один клик делал бы сразу два разных действия подряд
       lastButtonPressTime = currentTime;
       wasPressed = isPressed;
       return;

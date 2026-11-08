@@ -893,10 +893,12 @@ const EqPreset eqPresets[EQ_COUNT] = {
 // Home-idle — экран простоя: Bass/High/Volume в виде круговых делений (та же идея, что у
 // NeoPixel-колец, но на самом OLED) + строка статуса (источник/"Pathfinder"/напряжение сети) +
 // индикатор Bypass в углу. Показывается после HOME_IDLE_TIMEOUT_MS без ЛЮБОЙ активности (см.
-// touchUserActivityAndWake() в main.h/.cpp) — любой ввод (энкодер/пульт/ESP32) мгновенно
-// возвращает в обычную карусель меню, не применяя сам этот ввод как обычную команду. Никогда не
-// срабатывает, пока играет Streamer (nowPlayingActive — см. main.h) — полноэкранный Now Playing
-// всегда приоритетнее, даже во время временного "визита" в меню с него
+// touchUserActivity() в main.h/.cpp). В меню из него можно попасть ТОЛЬКО тремя явными
+// действиями — клик энкодера, Enter с пульта, 'E' с кнопа/веб-морды (см. exitHomeIdleToMenu()) —
+// любой другой ввод (вращение, Up/Down, Bypass) просто сбрасывает таймер простоя, не трогая сам
+// экран: Bass/High/Volume и так уже живые на самом Home-idle. Никогда не срабатывает, пока
+// играет Streamer (nowPlayingActive — см. main.h) — полноэкранный Now Playing всегда
+// приоритетнее, даже во время временного "визита" в меню с него
 // ============================================================================
 #define HOME_IDLE_TIMEOUT_MS 10000
 
@@ -908,14 +910,18 @@ const EqPreset eqPresets[EQ_COUNT] = {
 #define HOME_IDLE_HAIRLINE_Y 10 // Тонкая линия под строкой статуса
 
 #define HOME_IDLE_UNIT_FONT u8g2_font_ncenB08_tr
-#define HOME_IDLE_UNIT_Y 18 // Строка единиц измерения (dB/%/dB) — одной строкой НАД шкалами
+// Baseline строки единиц (dB/%/dB) — было 18, залезало на HOME_IDLE_HAIRLINE_Y (10): верх
+// текста при этом шрифте начинается всего на ~1px ниже линии. Сдвинуто вниз с запасом от
+// линии сверху и от первых делений шкал снизу (те начинаются на y=24-26)
+#define HOME_IDLE_UNIT_Y 21
 #define HOME_IDLE_BASS_UNIT_X 24
 #define HOME_IDLE_VOLUME_UNIT_X 64
 #define HOME_IDLE_HIGH_UNIT_X 104
 
-// Число/"OFF" внутри самих дуг — Bass/High уже, Volume шире (крупнее шрифт влезает)
+// Число/"OFF" внутри самих дуг — один и тот же шрифт у всех трёх (Bass/High/Volume), иначе
+// цифра громкости визуально крупнее/другой высоты, чем у соседних дуг (прямое замечание
+// пользователя 2026-11-09)
 #define HOME_IDLE_VALUE_FONT u8g2_font_ncenB08_tr
-#define HOME_IDLE_VOLUME_VALUE_FONT u8g2_font_ncenB10_tr
 #define HOME_IDLE_BASS_VALUE_X 24
 #define HOME_IDLE_HIGH_VALUE_X 104
 #define HOME_IDLE_VOLUME_VALUE_X 64

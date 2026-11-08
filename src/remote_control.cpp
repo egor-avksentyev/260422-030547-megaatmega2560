@@ -130,13 +130,24 @@ void handleRemoteInput() {
         && irCommand != IR_UP && irCommand != IR_DOWN) {
       return;
     }
-    // Любая прошедшая сюда команда — активность и для "визита" из Now Playing, и для Home-idle
-    // (см. main.h). Mute/Power — исключение, применяются сразу независимо от возврата
-    // touchUserActivityAndWake(), тем же принципом, что уже применяется к ним на Now Playing
-    // (см. гейт чуть выше) — это осознанные, всегда-действующие кнопки, не просто навигация
-    bool justWokeHome = touchUserActivityAndWake();
-    if (justWokeHome && irCommand != IR_MUTE && irCommand != IR_POWER) {
-      return;
+    // Любая прошедшая сюда команда — активность и для "визита" из Now Playing, и для таймера
+    // Home-idle (см. main.h)
+    touchUserActivity();
+    if (homeIdleActive) {
+      if (irCommand == IR_ENTER) {
+        // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
+        // пользователя 2026-11-09) — вращение/Up-Down/Set сюда не относятся, см. ниже
+        exitHomeIdleToMenu();
+      }
+      // Mute/Power — исключение, применяются сразу независимо от Home-idle, тем же принципом,
+      // что уже применяется к ним на Now Playing (см. гейт чуть выше) — осознанные,
+      // всегда-действующие кнопки, не просто навигация. Enter сам только что показал карусель
+      // (если было что показывать) и дальше НЕ применяется ещё и как обычный клик Enter — иначе
+      // одно нажатие сразу вело бы внутрь конкретной настройки, минуя карусель. Всё остальное
+      // (Right/Left/Up/Down/Set) просто игнорируется, пока показан Home-idle
+      if (irCommand != IR_MUTE && irCommand != IR_POWER) {
+        return;
+      }
     }
 
     // Общий антидребезг для Right/Left — теперь через них проходят и repeat-кадры (см.

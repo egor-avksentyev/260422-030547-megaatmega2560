@@ -48,34 +48,48 @@ bool volumeOverlayActive = false;
 static int volumeOverlaySavedMenuItem = 0;
 static bool volumeOverlaySavedInSettingsMode = false;
 
-// Home-idle (см. main.h) — тот же приём "сохранить", что и у volumeOverlay* выше, но без
-// сохранения inSettingsMode: пробуждение (см. touchUserActivityAndWake() ниже) всегда ведёт в
-// обычную карусель, а не обратно внутрь того экрана настройки, что был до простоя (прямое
-// требование пользователя 2026-11-09 — "один раз нажать, и ты вошёл в меню", без восстановления
-// именно того же под-экрана). inSettingsMode при самом входе в Home-idle не трогается вообще —
-// его значение не имеет смысла, пока homeIdleActive (все конкурирующие блоки отрисовки в loop()
-// проверяют !homeIdleActive), так что отдельно "сохранять" его незачем
+// Home-idle (см. main.h). inSettingsMode при входе в Home-idle не трогается вообще — его
+// значение не имеет смысла, пока homeIdleActive (все конкурирующие блоки отрисовки в loop()
+// проверяют !homeIdleActive), так что отдельно "сохранять" его незачем; при выходе он всегда
+// принудительно false (карусель)
 bool homeIdleActive = false;
 static unsigned long lastUserActivityTime = 0;
 static int homeIdleSavedMenuItem = 0;
 
-bool touchUserActivityAndWake() {
+// Любая реально принятая команда/вращение сбрасывает таймер простоя — НИЧЕГО не меняет на
+// экране сама по себе (см. exitHomeIdleToMenu() ниже за тем, что реально выводит из Home-idle).
+// Вызывать на КАЖДОЕ входное событие, которое main.cpp/encoder.cpp/remote_control.cpp/
+// esp32_link.cpp/relay.cpp считают "пользователь тут" — вращение энкодера, любой принятый
+// ИК-кадр, любая команда CMD:, физическая кнопка Bypass
+void touchUserActivity() {
   lastUserActivityTime = millis();
   refreshNowPlayingMenuActivity(); // Тот же сигнал активности нужен и "визиту" из Now Playing
+}
+
+// Явный "вход в меню" из Home-idle — прямое требование пользователя 2026-11-09: "в меню можно
+// зайти только лишь средним нажатием энкодера, кнопкой пульта (Enter) либо средней кнопкой с
+// веб-морды/кнопа (CMD:'E'), а не от любого жеста". Вызывать ТОЛЬКО из этих трёх мест
+// (encoder.cpp/remote_control.cpp case IR_ENTER/esp32_link.cpp letter=='E') — ни вращение
+// энкодера, ни Up/Down, ни Bypass сюда не ведут, см. touchUserActivity() выше для них. Всегда
+// показывает обычную карусель (inSettingsMode=false), не восстанавливает тот же под-экран, что
+// был до простоя — "один раз нажал — ты в меню". Возвращает true, если Home-idle действительно
+// был показан (вызывающая сторона дальше НЕ применяет это же нажатие ещё и как обычный Enter —
+// иначе то же нажатие сразу вело бы ещё и внутрь конкретной настройки, минуя карусель)
+bool exitHomeIdleToMenu() {
+  touchUserActivity();
   if (!homeIdleActive) {
     return false;
   }
   homeIdleActive = false;
   currentMenuItem = homeIdleSavedMenuItem;
-  inSettingsMode = false; // Всегда карусель — см. комментарий у homeIdleActive выше
+  inSettingsMode = false;
   redrawCurrentScreen();
   return true;
 }
 
 // Общий вход в Home-idle — и по таймеру простоя (см. loop() ниже), и сразу после включения
-// питания (powerOnDevices() в on_off_logic.cpp — прямое требование пользователя 2026-11-09:
-// "первое, что видишь при включении — Home Idle, не меню"), одной и той же логикой, не двумя
-// копиями
+// питания (powerOnDevices() в on_off_logic.cpp — "первое, что видишь при включении — Home Idle,
+// не меню"), одной и той же логикой, не двумя копиями
 void enterHomeIdle() {
   homeIdleActive = true;
   homeIdleSavedMenuItem = currentMenuItem;
@@ -91,41 +105,14 @@ void enterHomeIdle() {
 // beginVolumeOverlay(), но с собственным сохранённым состоянием и своим (не моторным)
 // таймаутом простоя (KNOB_OVERLAY_IDLE_TIMEOUT_MS) — не переиспользует volumeOverlayActive,
 // у той свой смысл (глобальный шорткат Up/Down) и своё условие выхода. -1 = не активен,
-// 0/1/2 = Bass/High/Volume
+// 0/1/2 = Bass/High/Volume. НЕ срабатывает, пока показан Home-idle (см. onCarouselIdle в
+// loop()) — прямое требование пользователя 2026-11-09: вращение любой ручки (хоть рукой, хоть
+// Up/Down с пульта/кноба) не должно показывать этот отдельный полноэкранный оверлей поверх
+// Home-idle вообще никогда, у того уже есть собственный живой показ тех же трёх значений
+// (см. homeIdleUpdateLive())
 static int knobIndicatorActiveItem = -1;
 static unsigned long knobIndicatorLastMovementTime = 0;
 static int knobOverlaySavedMenuItem = 0; // currentMenuItem на карусели ДО того, как рука взялась за ручку
-// true, если рука взялась за ручку прямо во время показа Home-idle (не карусели) — тогда по
-// окончании оверлея нужно вернуться на Home-idle, а не на карусель (см. resumeAfterKnobOverlay()
-// ниже). Проверено живьём 2026-11-09: без этого разделения оверлей заканчивался обычным
-// drawMenu(), и на следующем же 100мс тике homeIdleUpdateLive() тут же перерисовывал Home-idle
-// поверх неё — видимый "скачок в карусель и обратно"
-static bool knobOverlayInterruptedHomeIdle = false;
-
-// Общий возврат после того, как оверлей положения ручки (Bass/High/Volume РУКОЙ) закончился —
-// либо обратно на Home-idle (если тот был прерван этим же оверлеем), либо на обычную карусель/
-// Now Playing, как и раньше. lastUserActivityTime сбрасывается здесь же — окончание ручного
-// вращения само по себе свежая активность, простой Home-idle не должен отсчитываться с
-// устаревшей точки (иначе короткое касание ручки сразу после долгого простоя показывало бы
-// Home-idle заново почти немедленно)
-static void resumeAfterKnobOverlay() {
-  lastUserActivityTime = millis();
-  if (knobOverlayInterruptedHomeIdle) {
-    knobOverlayInterruptedHomeIdle = false;
-    currentMenuItem = homeIdleSavedMenuItem;
-    homeIdleActive = true;
-    homeIdleResetLiveCache();
-    int bassRaw, highRaw, volumeRaw;
-    homeIdleUpdateLive(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
-    return;
-  }
-  currentMenuItem = knobOverlaySavedMenuItem;
-  if (nowPlayingActive && !nowPlayingMenuVisitActive) {
-    drawNowPlayingScreen();
-  } else {
-    drawMenu();
-  }
-}
 // Сентинел вместо INT32_MIN — int на AVR 16-битный (-32768..32767), реальные значения
 // (дБ -10..10 или % 0..100) никогда не окажутся рядом с этим числом
 static int knobOverlayLastDrawnValue = -32000; // не перерисовывать экран, пока значение не изменилось
@@ -345,7 +332,7 @@ void redrawCurrentScreen() {
     drawNowPlayingScreen();
   } else if (homeIdleActive) {
     // На случай, если что-то когда-нибудь вызовет redrawCurrentScreen() прямо во время показа
-    // Home-idle, не через touchUserActivityAndWake() (сейчас такого пути нет, но сохраняет
+    // Home-idle, не через exitHomeIdleToMenu() (сейчас такого пути нет, но сохраняет
     // инвариант "redrawCurrentScreen() всегда рисует то, что реально сейчас на экране")
     int bassRaw, highRaw, volumeRaw;
     drawHomeIdleScreen(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
@@ -593,9 +580,11 @@ void loop() {
   if (isMuted || powerOff || nowPlayingFullscreen) {
     encoderValue = 0; // Отбрасываем накопленное вращение — навигация недоступна
   } else if (encoderValue != 0) {
-    if (touchUserActivityAndWake()) {
-      // Это самое вращение разбудило Home-idle — не применяем его ещё и как обычное движение
-      // курсора/значения (см. main.h)
+    touchUserActivity();
+    if (homeIdleActive) {
+      // Простое вращение не открывает меню из Home-idle (см. main.h) — только явный клик
+      // энкодера (ниже, encoder.cpp) делает это. Само вращение тут просто сбрасывает таймер
+      // простоя и ничего не меняет на экране
       encoderValue = 0;
     } else if (!inSettingsMode) {
       if (encoderValue > 0) {
@@ -841,14 +830,12 @@ void loop() {
 
     // KNOB_OVERLAY_MOTOR_SETTLE_MS после любой команды на мотор (Up/Down, автовозврат) —
     // остаточное механическое "доседание" потенциометра иначе могло быть принято за
-    // настоящее ручное вращение сразу после отпускания кнопки (см. hardware_settings.h)
-    // homeIdleActive тоже считается "достаточно свободным экраном" для этого обнаружения —
-    // иначе рука на физической ручке Bass/High/Volume прямо во время показа Home-idle либо не
-    // показывала бы оверлей вовсе (если под Home-idle был сохранён inSettingsMode=true), либо
-    // показывала бы его без согласования с самим Home-idle (если было false) — второй случай
-    // живьём выглядел как "скачок в карусель и обратно" на каждый возврат (см.
-    // knobOverlayInterruptedHomeIdle/resumeAfterKnobOverlay() выше)
-    bool onCarouselIdle = (homeIdleActive || !inSettingsMode) && !volumeOverlayActive && !sourceOverlayActive && !isMuted && !powerOff
+    // настоящее ручное вращение сразу после отпускания кнопки (см. hardware_settings.h).
+    // !homeIdleActive — прямое требование пользователя 2026-11-09: вращение любой ручки не
+    // должно показывать этот отдельный полноэкранный оверлей поверх Home-idle вообще никогда,
+    // у того уже есть собственный живой показ тех же трёх значений (см. homeIdleUpdateLive() в
+    // блоке чтения потенциометров выше)
+    bool onCarouselIdle = !inSettingsMode && !homeIdleActive && !volumeOverlayActive && !sourceOverlayActive && !isMuted && !powerOff
         && millis() - lastMotorInputTime >= KNOB_OVERLAY_MOTOR_SETTLE_MS;
     if (onCarouselIdle) {
       bool bassSustained = sustainedKnobMovement(bassPercent, &lastBassValue, &bassKnobStreak, KNOB_OVERLAY_VALUE_THRESHOLD_DB);
@@ -867,14 +854,9 @@ void loop() {
       }
       if (knobIndicatorActiveItem != -1) {
         if (previousActiveItem == -1) {
-          // Откуда вернуться после оверлея — либо Home-idle (см. knobOverlayInterruptedHomeIdle
-          // выше), либо обычная карусель (тот же приём, что у beginVolumeOverlay())
-          knobOverlayInterruptedHomeIdle = homeIdleActive;
-          if (homeIdleActive) {
-            homeIdleActive = false; // Экран сейчас займёт оверлей — не боремся с ним за дисплей
-          } else {
-            knobOverlaySavedMenuItem = currentMenuItem;
-          }
+          // Карусель -> оверлей: запомнить, куда вернуться после (см. идентичный приём у
+          // beginVolumeOverlay())
+          knobOverlaySavedMenuItem = currentMenuItem;
         }
         if (previousActiveItem != knobIndicatorActiveItem) {
           // Только что вошли или сменился показываемый пункт — сбросить кэш последнего
@@ -911,13 +893,8 @@ void loop() {
         // настоящий вход в настройки через Enter). Если это был настоящий Enter — inSettingsMode
         // уже true, пользователь легитимно зашёл в тот пункт, на который сейчас указывает
         // currentMenuItem, тянуть его обратно нельзя. Во всех остальных случаях восстанавливаем
-        // то, что было ДО того, как рука взялась за ручку — Home-idle в этом случае НЕ
-        // воскрешаем здесь (что-то другое уже легитимно забрало экран), обычный таймер простоя
-        // сам решит об этом заново с чистого состояния
-        if (knobOverlayInterruptedHomeIdle) {
-          currentMenuItem = homeIdleSavedMenuItem;
-          knobOverlayInterruptedHomeIdle = false;
-        } else if (!inSettingsMode) {
+        // то, что было на карусели ДО того, как рука взялась за ручку
+        if (!inSettingsMode) {
           currentMenuItem = knobOverlaySavedMenuItem;
         }
         knobIndicatorActiveItem = -1;
@@ -930,17 +907,21 @@ void loop() {
   // занят ПОЛНОЙ настройкой (drawArrowIndicator()), а не иконкой карусели — просто перестать
   // его трогать недостаточно, нужно явно вернуть currentMenuItem и перерисовать то, что было
   // видно ДО того, как рука взялась за ручку — обычно карусель, но если рукой крутили прямо
-  // поверх полноэкранного Now Playing (см. main.h/esp32_link.h) или Home-idle, вернуться нужно
-  // туда же (см. resumeAfterKnobOverlay() выше) — иначе после того, как ручку отпустили, экран
-  // навсегда "застревал" бы на карусели, хотя источник всё ещё играет (или Home-idle тут же
-  // перерисовывал бы себя поверх карусели на следующем же тике)
+  // поверх полноэкранного Now Playing (см. main.h/esp32_link.h), вернуться нужно туда же, а
+  // не в карусель — иначе после того, как ручку отпустили, экран навсегда "застревал" бы на
+  // карусели, хотя источник всё ещё Streamer и играет
   if (knobIndicatorActiveItem != -1 && millis() - knobIndicatorLastMovementTime >= KNOB_OVERLAY_IDLE_TIMEOUT_MS) {
     knobIndicatorActiveItem = -1;
-    resumeAfterKnobOverlay();
+    currentMenuItem = knobOverlaySavedMenuItem;
+    if (nowPlayingActive && !nowPlayingMenuVisitActive) {
+      drawNowPlayingScreen();
+    } else {
+      drawMenu();
+    }
   }
 
   // Home-idle — показывается после HOME_IDLE_TIMEOUT_MS без ЛЮБОЙ активности (см.
-  // touchUserActivityAndWake() в main.h). Не перехватывает экран, пока активен любой другой
+  // touchUserActivity()/exitHomeIdleToMenu() в main.h). Не перехватывает экран, пока активен любой другой
   // полноэкранный/временный режим — те уже сами решают, когда вернуть обычную карусель/настройки,
   // и Home-idle не должен с ними соревноваться за экран
   if (!powerOff && !isMuted && !nowPlayingActive && !nowPlayingMenuVisitActive
