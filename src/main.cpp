@@ -97,6 +97,17 @@ bool exitHomeIdleToMenu() {
 // питания (powerOnDevices() в on_off_logic.cpp — "первое, что видишь при включении — Home Idle,
 // не меню"), одной и той же логикой, не двумя копиями
 void enterHomeIdle() {
+  // Полный выход из любого под-экрана настроек ДО показа Home-idle — тем же способом, что и
+  // обычный выход (двойной клик энкодера и т.п.). Раньше inSettingsMode просто оставался как
+  // был (например true внутри "Volume"), спрятанный под Home-idle — сам экран не перехватывал
+  // его отрисовку, но этот же флаг продолжал влиять на другие вещи, не завязанные на
+  // homeIdleActive, например мигание LED_BASS/HIGH/VOLUME_PIN (main.cpp ниже, видно живьём,
+  // прямая жалоба пользователя 2026-11-09: "в меню оно внутри остаётся, я вижу это по ведам")
+  inSettingsMode = false;
+  resetCursor();
+  encoderValue = 0;
+  stopAllMotors();
+
   homeIdleActive = true;
   homeIdleSavedMenuItem = currentMenuItem;
   homeIdleResetLiveCache(); // Форсирует первую реальную отрисовку ниже, даже если значения совпадут с кэшем по случайности
