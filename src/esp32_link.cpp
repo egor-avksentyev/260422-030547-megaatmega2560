@@ -149,7 +149,7 @@ static void executeWebCommand(char letter) {
     if (homeIdleActive) {
       if (letter == 'E') {
         // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
-        // пользователя 2026-11-09) — R/L/U/D/S сюда не относятся, см. ниже
+        // пользователя 2026-11-09) — R/L сюда не относятся, остальные см. ниже
         exitHomeIdleToMenu();
       }
       // Mute/Power — исключение, применяются сразу независимо от Home-idle, как и на Now
@@ -158,9 +158,13 @@ static void executeWebCommand(char letter) {
       // конкретной настройки, минуя карусель. Up/Down (громкость) тоже исключение — должны
       // реально крутить мотор даже при показанном Home-idle (прямое требование пользователя
       // 2026-11-09: "громкость должна работать, просто экран не покажется"), их case ниже сам
-      // проверяет homeIdleActive, чтобы не звать beginVolumeOverlay()/drawArrowIndicator(). Всё
-      // остальное (Right/Left/Set) просто игнорируется
-      if (letter != 'M' && letter != 'P' && letter != 'U' && letter != 'D') {
+      // проверяет homeIdleActive, чтобы не звать beginVolumeOverlay()/drawArrowIndicator(). 'S'
+      // (быстрое переключение источника с Quick Actions на кнопе) — тоже исключение: осознанный
+      // быстрый шорткат, как Mute/Power, не просто навигация — прямая жалоба пользователя
+      // 2026-11-09, что из-под Quick Action источник перестал переключаться, пока показан
+      // Home-idle. beginSourceOverlay() сам знает про homeIdleActive и корректно вернётся
+      // обратно на Home-idle после показа (см. main.cpp). Right/Left просто игнорируются
+      if (letter != 'M' && letter != 'P' && letter != 'U' && letter != 'D' && letter != 'S') {
         return;
       }
     }

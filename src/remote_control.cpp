@@ -136,7 +136,7 @@ void handleRemoteInput() {
     if (homeIdleActive) {
       if (irCommand == IR_ENTER) {
         // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
-        // пользователя 2026-11-09) — вращение/Up-Down/Set сюда не относятся, см. ниже
+        // пользователя 2026-11-09) — вращение сюда не относится, остальные см. ниже
         exitHomeIdleToMenu();
       }
       // Mute/Power — исключение, применяются сразу независимо от Home-idle, тем же принципом,
@@ -147,8 +147,15 @@ void handleRemoteInput() {
       // (громкость) тоже исключение — должны реально крутить мотор даже при показанном
       // Home-idle (прямое требование пользователя 2026-11-09: "громкость должна работать,
       // просто экран не покажется"), их case ниже сам проверяет homeIdleActive, чтобы не звать
-      // beginVolumeOverlay()/throttledSliderRedraw(). Right/Left/Set просто игнорируются
-      if (irCommand != IR_MUTE && irCommand != IR_POWER && irCommand != IR_UP && irCommand != IR_DOWN) {
+      // beginVolumeOverlay()/throttledSliderRedraw(). Set — тоже исключение: осознанный
+      // быстрый шорткат переключения источника (как Mute/Power), а не просто навигация — иначе
+      // с пульта было бы невозможно переключить источник, пока показан Home-idle (прямая жалоба
+      // пользователя 2026-11-09 — "раньше всё переключалось" — она про CMD:'S' с кнопа, но
+      // пульт страдал бы той же болезнью). beginSourceOverlay() сам знает про homeIdleActive и
+      // корректно вернётся обратно на Home-idle после показа (см. main.cpp). Right/Left просто
+      // игнорируются
+      if (irCommand != IR_MUTE && irCommand != IR_POWER && irCommand != IR_UP && irCommand != IR_DOWN
+          && irCommand != IR_SET) {
         return;
       }
     }

@@ -402,27 +402,45 @@ bool sourceOverlayActive = false;
 static unsigned long sourceOverlayStart = 0;
 static int sourceOverlaySavedMenuItem = 0;
 static bool sourceOverlaySavedInSettingsMode = false;
+// true, если Set нажали прямо во время показа Home-idle — тогда по окончании оверлея нужно
+// вернуться на Home-idle (которая сама отразит новый источник в своей строке статуса), а не на
+// карусель — прямое требование пользователя 2026-11-09: "когда переключается источник, он
+// должен меняться и на idle экране"
+static bool sourceOverlayInterruptedHomeIdle = false;
 
-// Вызывается из IR_SET (remote_control.cpp) — запоминает, куда вернуться (только при первом
-// нажатии за сессию показа, повторные нажатия просто продлевают показ, не трогая
-// сохранённое состояние), и запускает/перезапускает таймер на SOURCE_OVERLAY_DURATION_MS
+// Вызывается из IR_SET/CMD:'S' (remote_control.cpp/esp32_link.cpp) — запоминает, куда
+// вернуться (только при первом нажатии за сессию показа, повторные нажатия просто продлевают
+// показ, не трогая сохранённое состояние), и запускает/перезапускает таймер на
+// SOURCE_OVERLAY_DURATION_MS
 void beginSourceOverlay() {
   if (!sourceOverlayActive) {
-    sourceOverlaySavedMenuItem = currentMenuItem;
-    sourceOverlaySavedInSettingsMode = inSettingsMode;
+    sourceOverlayInterruptedHomeIdle = homeIdleActive;
+    if (homeIdleActive) {
+      homeIdleActive = false; // Экран сейчас займёт оверлей Source — не боремся с ним за дисплей
+    } else {
+      sourceOverlaySavedMenuItem = currentMenuItem;
+      sourceOverlaySavedInSettingsMode = inSettingsMode;
+    }
     sourceOverlayActive = true;
   }
   sourceOverlayStart = millis();
 }
 
 // Вызывается из loop() каждую итерацию — как только пройдёт SOURCE_OVERLAY_DURATION_MS с
-// последнего нажатия Set, откатывает currentMenuItem/inSettingsMode и перерисовывает экран,
-// что был виден до первого нажатия
+// последнего нажатия Set, откатывает currentMenuItem/inSettingsMode (или возвращает Home-idle,
+// см. sourceOverlayInterruptedHomeIdle выше) и перерисовывает экран, что был виден до первого
+// нажатия
 void updateSourceOverlay() {
   if (sourceOverlayActive && millis() - sourceOverlayStart >= SOURCE_OVERLAY_DURATION_MS) {
     sourceOverlayActive = false;
-    currentMenuItem = sourceOverlaySavedMenuItem;
-    inSettingsMode = sourceOverlaySavedInSettingsMode;
+    if (sourceOverlayInterruptedHomeIdle) {
+      sourceOverlayInterruptedHomeIdle = false;
+      homeIdleActive = true;
+      homeIdleResetLiveCache();
+    } else {
+      currentMenuItem = sourceOverlaySavedMenuItem;
+      inSettingsMode = sourceOverlaySavedInSettingsMode;
+    }
     redrawCurrentScreen();
   }
 }
