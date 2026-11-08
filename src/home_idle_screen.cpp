@@ -127,14 +127,10 @@ void drawHomeIdleScreen(int bassValue, int highValue, int volumePercent) {
   u8g2.setFont(HOME_IDLE_VALUE_FONT); // Тот же шрифт, что у Bass/High — см. hardware_settings.h
   printCentered(HOME_IDLE_VOLUME_VALUE_X, HOME_IDLE_GAUGE_VALUE_Y, volumeText);
 
-  // --- Bypass — целиком показан/скрыт, без полутонов (монохромный экран, прямое требование
-  // пользователя 2026-11-08: "какие нахуй цвета") ---
-  if (bypassOn) {
-    u8g2.setFont(HOME_IDLE_BYPASS_FONT);
-    const char* bypassText = "BYPASS";
-    u8g2.setCursor(HOME_IDLE_BYPASS_RIGHT_X - u8g2.getStrWidth(bypassText), HOME_IDLE_BYPASS_Y);
-    u8g2.print(bypassText);
-  }
+  // Отдельной надписи "BYPASS" на этом экране больше нет (прямое требование пользователя
+  // 2026-11-09) — состояние уже и так понятно по цвету центра колец Bass/High (красный вместо
+  // зелёного) и мини-анимации мигания (см. applyBypassState()/triggerBypassAnim()), плюс
+  // чередование числа и "OFF" прямо здесь (bypassOn/showOff выше остаются нужны именно для этого)
 
   frameMirrorRequestSend(FRAME_MIRROR_ICON_NONE, FRAME_MIRROR_SCREEN_OTHER);
   u8g2.sendBuffer();
