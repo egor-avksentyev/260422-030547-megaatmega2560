@@ -138,6 +138,10 @@ extern bool homeIdleActive;
 // немедленно независимо от возврата этой функции, как и при показе Mute/Now Playing
 bool touchUserActivityAndWake();
 
+// Сразу показывает Home-idle, минуя обычную карусель — вызывать после включения питания
+// (on_off_logic.cpp) в дополнение к обычному срабатыванию по таймеру простоя (main.cpp, loop())
+void enterHomeIdle();
+
 // Двухуровневая навигация энкодером внутри Info — тот же приём, что dimmerRowLocked у
 // Dimmer (см. checkEncoderButton() в encoder.cpp): пока false, вращение энкодера (само
 // колесо, не пульт) просто двигает курсор по строкам списка, не применяя ничего. Короткий

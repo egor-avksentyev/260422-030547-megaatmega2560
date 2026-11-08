@@ -72,6 +72,18 @@ bool touchUserActivityAndWake() {
   return true;
 }
 
+// Общий вход в Home-idle — и по таймеру простоя (см. loop() ниже), и сразу после включения
+// питания (powerOnDevices() в on_off_logic.cpp — прямое требование пользователя 2026-11-09:
+// "первое, что видишь при включении — Home Idle, не меню"), одной и той же логикой, не двумя
+// копиями
+void enterHomeIdle() {
+  homeIdleActive = true;
+  homeIdleSavedMenuItem = currentMenuItem;
+  homeIdleResetLiveCache(); // Форсирует первую реальную отрисовку ниже, даже если значения совпадут с кэшем по случайности
+  int bassRaw, highRaw, volumeRaw;
+  homeIdleUpdateLive(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
+}
+
 // Полноэкранный показ положения ручки (drawArrowIndicator(), тот же экран, что и настоящий
 // вход в настройки), когда пользователь крутит Bass/High/Volume РУКОЙ, сидя на карусели
 // меню — см. блок обнаружения в loop(). currentMenuItem временно подставляется под нужный
@@ -193,6 +205,12 @@ static void updateNowPlaying() {
     // старого экрана прямо перед Now Playing), просто снимаем флаг напрямую
     inSettingsMode = false;
     volumeOverlayActive = false;
+    // На случай, если это восходящий фронт прямо из powerOnDevices() (автовключение из Standby
+    // ровно из-за начала этого же воспроизведения, см. loop() ниже) — та уже показала Home-idle
+    // (enterHomeIdle()) до того, как здесь выяснилось, что на самом деле играет музыка. Без
+    // явного сброса homeIdleUpdateLive() на следующем же 100мс тике перерисовал бы Home-idle
+    // поверх только что нарисованного Now Playing
+    homeIdleActive = false;
     lastRenderedText[0] = '\0'; // форсируем перерисовку блоком ниже на этом же тике
     lastRenderedSource[0] = '\0';
   } else if (!playingNow && wasPlaying) {
@@ -928,11 +946,7 @@ void loop() {
   if (!powerOff && !isMuted && !nowPlayingActive && !nowPlayingMenuVisitActive
       && !volumeOverlayActive && !sourceOverlayActive && knobIndicatorActiveItem == -1
       && !homeIdleActive && millis() - lastUserActivityTime >= HOME_IDLE_TIMEOUT_MS) {
-    homeIdleActive = true;
-    homeIdleSavedMenuItem = currentMenuItem;
-    homeIdleResetLiveCache(); // Форсирует первую реальную отрисовку ниже, даже если значения совпадут с кэшем по случайности
-    int bassRaw, highRaw, volumeRaw;
-    homeIdleUpdateLive(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
+    enterHomeIdle();
   }
 
   // Во время анимации мигания (возврат в 0dB, дыхание Volume выше середины шкалы)
