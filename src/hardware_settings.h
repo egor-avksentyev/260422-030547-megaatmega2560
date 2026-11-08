@@ -893,11 +893,12 @@ const EqPreset eqPresets[EQ_COUNT] = {
 // Home-idle — экран простоя: Bass/High/Volume в виде круговых делений (та же идея, что у
 // NeoPixel-колец, но на самом OLED) + строка статуса (источник/"Pathfinder"/напряжение сети) +
 // индикатор Bypass в углу. Показывается после HOME_IDLE_TIMEOUT_MS без ЛЮБОЙ активности (см.
-// touchUserActivityAndWake() в main.h/.cpp) — любой ввод мгновенно возвращает туда, откуда
-// ушли (карусель или конкретный экран настройки), не применяя сам этот ввод как обычную
-// команду (см. home_idle_screen.h/.cpp за отрисовкой)
+// touchUserActivityAndWake() в main.h/.cpp) — любой ввод (энкодер/пульт/ESP32) мгновенно
+// возвращает в обычную карусель меню, не применяя сам этот ввод как обычную команду. Никогда не
+// срабатывает, пока играет Streamer (nowPlayingActive — см. main.h) — полноэкранный Now Playing
+// всегда приоритетнее, даже во время временного "визита" в меню с него
 // ============================================================================
-#define HOME_IDLE_TIMEOUT_MS 20000
+#define HOME_IDLE_TIMEOUT_MS 10000
 
 #define HOME_IDLE_STATUS_FONT u8g2_font_ncenB08_tr
 #define HOME_IDLE_STATUS_Y 8 // Baseline строки статуса (источник / "Pathfinder" / напряжение)
