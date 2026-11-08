@@ -1059,14 +1059,34 @@ void loop() {
     drawInfoScreen();
   }
 
+  // SETTINGS:/MUTE:/STREAMER:/POWER: — простые Serial2.print(), не блокируют, поэтому НЕ нужно
+  // ждать "тихое окно" (см. SENSOR_READ_QUIET_GAP_MS ниже — тот существует только ради
+  // блокирующего readMainsVoltage()). Раньше были завязаны на тот же гейт, что и блокирующий
+  // блок ниже — из-за этого SETTINGS: вообще не уходил, пока ручка активно крутится (ровно тот
+  // момент, когда lastMotorInputTime постоянно свежий), и кноб не видел обновлённое значение
+  // Bass/High/Volume прямо во время вращения — прямая жалоба пользователя 2026-11-09: "цифра
+  // положения не улетает на кноп", когда крутишь громкость именно с кнопа. Тот же быстрый
+  // интервал, что у MENU: (ESP32_LINK_MENU_SEND_INTERVAL_MS, 200мс) — тот же порядок величины,
+  // что и живое обновление на самом OLED
+  static unsigned long lastSettingsSend = 0;
+  if (millis() - lastSettingsSend >= ESP32_LINK_MENU_SEND_INTERVAL_MS) {
+    lastSettingsSend = millis();
+    // SETTINGS: не зависит от currentMenuItem/inSettingsMode (нужен кнопу даже когда он не
+    // смотрит ни на один конкретный Mega-пункт), MUTE:/STREAMER: периодически страхуют
+    // explicit-отправку в момент переключения (esp32LinkSendMute() у Mute, только периодика у
+    // Streamer — см. esp32_link.h за тем, почему последнему не нужна explicit-отправка на все
+    // 5 мест, где меняется streamerRelayOn). POWER: тут же, а не только в момент переключения —
+    // тем же принципом, что уже используется для PLAY: на стороне ESP32 ("отправляется на
+    // каждом опросе, чтобы Mega не застряла в устаревшем состоянии, если пропустила один
+    // кадр"): если ESP32 перезагрузится/переподключится, пока Mega уже выключена, она узнает
+    // реальное состояние быстро, не дожидаясь следующего нажатия
+    esp32LinkSendSettingsSnapshot();
+    esp32LinkSendMuteAndStreamer();
+    esp32LinkSendPower(!powerOff);
+  }
+
   // Температуры/напряжение на ESP32 (веб-страница) — независимо от того, открыт ли Info
-  // на самой Mega, и независимо от powerOff (см. esp32LinkSendSensors() за подробностями).
-  // POWER: тут же, а не только в момент переключения (esp32LinkSendPower() в
-  // remote_control.cpp/esp32_link.cpp/on_off_logic.cpp) — тем же принципом, что уже
-  // используется для PLAY: на стороне ESP32 ("отправляется на каждом опросе, чтобы Mega не
-  // застряла в устаревшем состоянии, если пропустила один кадр", см. esp32_link.h): если
-  // ESP32 перезагрузится/переподключится, пока Mega уже выключена, она узнает реальное
-  // состояние в течение ESP32_LINK_SENSOR_SEND_INTERVAL_MS, не дожидаясь следующего нажатия
+  // на самой Mega, и независимо от powerOff (см. esp32LinkSendSensors() за подробностями)
   static unsigned long lastSensorSend = 0;
   if (millis() - lastSensorSend >= ESP32_LINK_SENSOR_SEND_INTERVAL_MS) {
     // readMainsVoltage() блокирует ~40мс (400 analogRead(), см. voltage_sensor.cpp) — если
@@ -1080,15 +1100,6 @@ void loop() {
       readAllTemperatures(temps);
       int voltage = readMainsVoltage();
       esp32LinkSendSensors(temps, voltage);
-      esp32LinkSendPower(!powerOff);
-      // Фаза 4 KnobControl — тем же таймером: SETTINGS: не зависит от currentMenuItem/
-      // inSettingsMode (нужен кнопу даже когда он не смотрит ни на один конкретный Mega-
-      // пункт), MUTE:/STREAMER: периодически страхуют explicit-отправку в момент
-      // переключения (esp32LinkSendMute() у Mute, только периодика у Streamer — см.
-      // esp32_link.h за тем, почему последнему не нужна explicit-отправка на все 5 мест,
-      // где меняется streamerRelayOn)
-      esp32LinkSendSettingsSnapshot();
-      esp32LinkSendMuteAndStreamer();
     }
   }
 }
