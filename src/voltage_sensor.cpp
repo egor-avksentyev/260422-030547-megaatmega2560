@@ -13,6 +13,8 @@
 // вместе с амплитудой синусоиды. Окно должно перекрывать хотя бы один полный период сети
 // (100Гц ряби/полупериодов при 50Гц сети — 10мс), поэтому сэмплов берём заметно больше, чем
 // у потенциометров (см. VOLTAGE_SENSOR_SAMPLES, hardware_settings.h)
+static int lastMainsVoltage = 0;
+
 int readMainsVoltage(int* rawOut) {
   int rawMin = 1023;
   int rawMax = 0;
@@ -25,5 +27,10 @@ int readMainsVoltage(int* rawOut) {
   if (rawOut) {
     *rawOut = raw;
   }
-  return potRawToPercent(raw, mainsVoltageCalRaw, mainsVoltageCalValue, mainsVoltageCalPoints);
+  lastMainsVoltage = potRawToPercent(raw, mainsVoltageCalRaw, mainsVoltageCalValue, mainsVoltageCalPoints);
+  return lastMainsVoltage;
+}
+
+int cachedMainsVoltage() {
+  return lastMainsVoltage;
 }

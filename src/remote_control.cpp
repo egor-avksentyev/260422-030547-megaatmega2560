@@ -130,7 +130,35 @@ void handleRemoteInput() {
         && irCommand != IR_UP && irCommand != IR_DOWN) {
       return;
     }
-    refreshNowPlayingMenuActivity(); // Любая прошедшая сюда команда — активность в "визите" из Now Playing
+    // Любая прошедшая сюда команда — активность и для "визита" из Now Playing, и для таймера
+    // Home-idle (см. main.h)
+    touchUserActivity();
+    if (homeIdleActive) {
+      if (irCommand == IR_ENTER) {
+        // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
+        // пользователя 2026-11-09) — вращение сюда не относится, остальные см. ниже
+        exitHomeIdleToMenu();
+      }
+      // Mute/Power — исключение, применяются сразу независимо от Home-idle, тем же принципом,
+      // что уже применяется к ним на Now Playing (см. гейт чуть выше) — осознанные,
+      // всегда-действующие кнопки, не просто навигация. Enter сам только что показал карусель
+      // (если было что показывать) и дальше НЕ применяется ещё и как обычный клик Enter — иначе
+      // одно нажатие сразу вело бы внутрь конкретной настройки, минуя карусель. Up/Down
+      // (громкость) тоже исключение — должны реально крутить мотор даже при показанном
+      // Home-idle (прямое требование пользователя 2026-11-09: "громкость должна работать,
+      // просто экран не покажется"), их case ниже сам проверяет homeIdleActive, чтобы не звать
+      // beginVolumeOverlay()/throttledSliderRedraw(). Set — тоже исключение: осознанный
+      // быстрый шорткат переключения источника (как Mute/Power), а не просто навигация — иначе
+      // с пульта было бы невозможно переключить источник, пока показан Home-idle (прямая жалоба
+      // пользователя 2026-11-09 — "раньше всё переключалось" — она про CMD:'S' с кнопа, но
+      // пульт страдал бы той же болезнью). beginSourceOverlay() сам знает про homeIdleActive и
+      // корректно вернётся обратно на Home-idle после показа (см. main.cpp). Right/Left просто
+      // игнорируются
+      if (irCommand != IR_MUTE && irCommand != IR_POWER && irCommand != IR_UP && irCommand != IR_DOWN
+          && irCommand != IR_SET) {
+        return;
+      }
+    }
 
     // Общий антидребезг для Right/Left — теперь через них проходят и repeat-кадры (см.
     // комментарий выше), нужно отличить настоящее удержание (кадры каждые ~114мс) от
@@ -308,29 +336,14 @@ void handleRemoteInput() {
             drainPendingRc5Frame();
             // Надпись "mute" рисуется на всех экранах (см. drawStatusIndicators() в
             // display_logic.cpp) — перерисовываем ТЕКУЩИЙ экран (не всегда drawMenu(), иначе
-            // это скачок в карусель меню и обратно). Now Playing, если ещё активен и его не
-            // покидали через Enter — тоже "текущий экран" в этом смысле, см. main.h
-            if (nowPlayingActive && !nowPlayingMenuVisitActive) {
-              drawNowPlayingScreen();
-            } else if (!inSettingsMode) {
-              drawMenu();
-            } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
-              drawToggleSwitch(settings[currentMenuItem] == 1);
-            } else if (menuItems[currentMenuItem] == "Dimmer") {
-              // Просто перерисовка текущего экрана после Unmute — dimmerEditingDisplay НЕ
-              // сбрасываем (в отличие от свежего входа через Enter), строка остаётся той же
-              drawDimmerScreen();
-            } else if (menuItems[currentMenuItem] == "Color") {
-              drawColorScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "Source") {
-              drawSourceScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "EQ") {
-              drawEqScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "Info") {
-              drawInfoScreen();
-            } else {
-              drawArrowIndicator(settings[currentMenuItem], false, false);
-            }
+            // это скачок в карусель меню и обратно). redrawCurrentScreen() (main.h) уже знает
+            // про все варианты — Now Playing/Home-idle/карусель/конкретный пункт настройки —
+            // раньше этот же набор проверок был продублирован здесь вручную и ЕЩЁ НЕ ЗНАЛ про
+            // homeIdleActive: Unmute с Home-idle всегда рисовал карусель, оставляя
+            // homeIdleActive=true висеть внутри — экран застревал ни там, ни там (ни карусель,
+            // ни Home-idle больше не обновлялись), пока что-то не поменяется (прямая жалоба
+            // пользователя 2026-11-09 — "возвращает на меню, где застопорена анимация")
+            redrawCurrentScreen();
           }
         }
         break;
@@ -338,7 +351,16 @@ void handleRemoteInput() {
       case IR_UP: // Двигает мотор, пока держишь — repeat-кадры разрешены выше, а
                   // останавливает существующий таймаут простоя в main.cpp (SLIDER_MOTOR_IDLE_TIMEOUT),
                   // когда новые кадры перестают приходить (кнопку отпустили)
-        if (inSettingsMode) {
+        if (homeIdleActive) {
+          // Пока показан Home-idle, Up/Down всегда крутят громкость напрямую — глобальный
+          // шорткат, независимо от того, что сохранено под inSettingsMode (экран всё равно
+          // скрыт). Без beginVolumeOverlay()/throttledSliderRedraw() — Home-idle уже сам живьём
+          // отражает реальное положение Volume (см. homeIdleUpdateLive() в main.cpp)
+          cancelVolumeSeek();
+          motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+          lastMotorInputTime = millis();
+          homeIdleVolumeMotorActive = true; // main.cpp сам остановит мотор по таймауту (см. main.h)
+        } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter(); // Ручное управление пультом отменяет автовозврат после Bypass
             motorControl(SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
@@ -390,7 +412,13 @@ void handleRemoteInput() {
         }
         break;
       case IR_DOWN: // Симметрично IR_UP, в другую сторону
-        if (inSettingsMode) {
+        if (homeIdleActive) {
+          // Симметрично case IR_UP выше
+          cancelVolumeSeek();
+          motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+          lastMotorInputTime = millis();
+          homeIdleVolumeMotorActive = true;
+        } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter();
             motorControl(-SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);

@@ -230,6 +230,7 @@ void powerOffDevices() {
   resetCursor();
   nowPlayingActive = false; // На случай выключения прямо во время показа/визита в меню с Now Playing
   nowPlayingMenuVisitActive = false;
+  homeIdleActive = false; // На случай выключения прямо во время показа экрана простоя (main.h)
 
   pinMode(LED_BASS_PIN, OUTPUT);
   pinMode(LED_HIGH_PIN, OUTPUT);
@@ -285,6 +286,9 @@ void powerOnDevices() {
   // же итерации updateNowPlaying() после включения честно увидеть восходящий фронт "не играло ->
   // играет", даже если PLAY:1 от ESP32 придёт очень быстро (см. resetNowPlayingEdgeState())
   resetNowPlayingEdgeState();
+  // Само включение — уже активность: таймер простоя Home-idle стартует заново, а не с
+  // устаревшего значения (см. touchUserActivity() в main.h)
+  touchUserActivity();
 
   // Включение всех подключенных устройств
   u8g2.setPowerSave(0); // Включаем дисплей
@@ -352,5 +356,8 @@ void powerOnDevices() {
     }
   }
 
-  drawMenu(); // Отображаем меню после "POWER ON"
+  // Первое, что видно после "POWER ON" — сразу Home-idle, не карусель (прямое требование
+  // пользователя 2026-11-09) — тот же путь входа, что и у обычного срабатывания по таймеру
+  // простоя (main.cpp, loop())
+  enterHomeIdle();
 }

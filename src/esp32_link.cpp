@@ -28,30 +28,6 @@ static unsigned long trackPosCaptureMillis = 0;
 
 // Перерисовывает экран, который сейчас должен быть виден после действия, не завязанного на
 // конкретный пункт меню (Mute/Power) — тот же принцип выбора экрана, что в
-// remote_control.cpp у IR_MUTE/IR_ENTER, продублирован здесь для третьего источника ввода
-// (см. CLAUDE.md, "два независимых источника ввода" — то же дублирование, но уже на троих)
-static void redrawAfterMuteOrPower() {
-  if (nowPlayingActive && !nowPlayingMenuVisitActive) {
-    drawNowPlayingScreen();
-  } else if (!inSettingsMode) {
-    drawMenu();
-  } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
-    drawToggleSwitch(settings[currentMenuItem] == 1);
-  } else if (menuItems[currentMenuItem] == "Dimmer") {
-    drawDimmerScreen();
-  } else if (menuItems[currentMenuItem] == "Color") {
-    drawColorScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "Source") {
-    drawSourceScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "EQ") {
-    drawEqScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "Info") {
-    drawInfoScreen();
-  } else {
-    drawArrowIndicator(settings[currentMenuItem], false, false);
-  }
-}
-
 // Общий вход в настройку текущего пункта (currentMenuItem уже должен быть выставлен) — то,
 // что раньше было только внутри case 'E' (ветка !inSettingsMode), вынесено сюда для
 // переиспользования в executeWebJump() (CMD:J, Фаза 4 KnobControl) ниже
@@ -101,7 +77,16 @@ static void executeWebJump(int index) {
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     exitNowPlayingToMenu();
   } else {
-    refreshNowPlayingMenuActivity();
+    touchUserActivity();
+    // 'J' — ЯВНЫЙ, намеренный прыжок: пользователь выбрал конкретный пункт прямо на экране
+    // кнопа (Source/VU Meter/Bypass/Dimmer/Color/EQ/...). Раньше это игнорировалось наравне с
+    // обычной навигацией (R/L/U/D), пока показан Home-idle — из-за этого с кнопа было в принципе
+    // невозможно попасть НИ в один пункт, кроме прямого управления громкостью через U/D (прямая
+    // жалоба пользователя 2026-11-09: "с кноба не могу ничем управлять... ни источником, ни
+    // вьюметром, ни байпасом, ни яркостью, ни цветом"). 'J' теперь всегда проходит, как Enter —
+    // просто снимаем флаг напрямую (не через exitHomeIdleToMenu(), тот ещё и перерисовал бы
+    // карусель прямо перед тем, как ниже сразу же перерисуется нужный пункт — лишний кадр)
+    homeIdleActive = false;
   }
   if (powerOff || isMuted) {
     return;
@@ -136,7 +121,29 @@ static void executeWebCommand(char letter) {
       return;
     }
   } else {
-    refreshNowPlayingMenuActivity();
+    touchUserActivity();
+    if (homeIdleActive) {
+      if (letter == 'E') {
+        // Один из трёх явных способов попасть в меню из Home-idle (прямое требование
+        // пользователя 2026-11-09) — R/L сюда не относятся, остальные см. ниже
+        exitHomeIdleToMenu();
+      }
+      // Mute/Power — исключение, применяются сразу независимо от Home-idle, как и на Now
+      // Playing выше. 'E' сам только что показал карусель (если было что показывать) и дальше
+      // НЕ применяется ещё и как обычный Enter — иначе одна команда сразу вела бы внутрь
+      // конкретной настройки, минуя карусель. Up/Down (громкость) тоже исключение — должны
+      // реально крутить мотор даже при показанном Home-idle (прямое требование пользователя
+      // 2026-11-09: "громкость должна работать, просто экран не покажется"), их case ниже сам
+      // проверяет homeIdleActive, чтобы не звать beginVolumeOverlay()/drawArrowIndicator(). 'S'
+      // (быстрое переключение источника с Quick Actions на кнопе) — тоже исключение: осознанный
+      // быстрый шорткат, как Mute/Power, не просто навигация — прямая жалоба пользователя
+      // 2026-11-09, что из-под Quick Action источник перестал переключаться, пока показан
+      // Home-idle. beginSourceOverlay() сам знает про homeIdleActive и корректно вернётся
+      // обратно на Home-idle после показа (см. main.cpp). Right/Left просто игнорируются
+      if (letter != 'M' && letter != 'P' && letter != 'U' && letter != 'D' && letter != 'S') {
+        return;
+      }
+    }
   }
 
   if (powerOff && letter != 'P') {
@@ -238,7 +245,17 @@ static void executeWebCommand(char letter) {
       break;
 
     case 'U':
-      if (inSettingsMode) {
+      if (homeIdleActive) {
+        // Пока показан Home-idle, Up/Down всегда крутят громкость напрямую — глобальный
+        // шорткат, независимо от того, что сохранено под inSettingsMode (экран всё равно
+        // скрыт) — прямое требование пользователя 2026-11-09: "громкость должна работать,
+        // просто этот экран не будет показываться". Без beginVolumeOverlay()/drawArrowIndicator() —
+        // Home-idle уже сам живьём отражает реальное положение Volume (см. homeIdleUpdateLive())
+        cancelVolumeSeek();
+        motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+        lastMotorInputTime = millis();
+        homeIdleVolumeMotorActive = true; // main.cpp сам остановит мотор по таймауту (см. main.h)
+      } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();
           motorControl(SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
@@ -279,7 +296,13 @@ static void executeWebCommand(char letter) {
       break;
 
     case 'D':
-      if (inSettingsMode) {
+      if (homeIdleActive) {
+        // Симметрично case 'U' выше
+        cancelVolumeSeek();
+        motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+        lastMotorInputTime = millis();
+        homeIdleVolumeMotorActive = true;
+      } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();
           motorControl(-SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
@@ -340,7 +363,13 @@ static void executeWebCommand(char letter) {
         resetMuteAnimation();
       } else {
         playUnmuteAnimation(); // Блокирует ~800мс — как и в remote_control.cpp/IR_MUTE
-        redrawAfterMuteOrPower();
+        // redrawCurrentScreen() (main.h) уже знает про все варианты — Now Playing/Home-idle/
+        // карусель/конкретный пункт настройки. Раньше здесь был свой отдельный
+        // redrawAfterMuteOrPower() с тем же набором веток вручную, но БЕЗ homeIdleActive —
+        // Unmute с Home-idle всегда рисовал карусель, оставляя homeIdleActive=true висеть
+        // внутри, и экран застревал ни там, ни там (прямая жалоба пользователя 2026-11-09 —
+        // "возвращает на меню, где застопорена анимация")
+        redrawCurrentScreen();
       }
       break;
 
@@ -537,15 +566,34 @@ void esp32LinkSendMenu() {
   // применения оверлея — кноп остался бы без живого дБ ровно тогда, когда они нужнее всего.
   // volumeOverlayActive — такой же законный повод показать значение, как и настоящий
   // inSettingsMode, тут это один и тот же случай "Mega прямо сейчас показывает Volume
-  // пользователю", просто два разных способа туда попасть
-  bool showingValue = inSettingsMode || volumeOverlayActive;
+  // пользователю", просто два разных способа туда попасть.
+  //
+  // homeIdleVolumeMotorActive (main.h) — третий такой случай: пока показан Home-idle, Up/Down/
+  // вращение энкодера крутят Volume напрямую, намеренно НЕ трогая ни inSettingsMode, ни
+  // volumeOverlayActive, ни даже currentMenuItem (тот мог так и остаться на любом другом пункте
+  // с момента входа в Home-idle). Без этой поправки MENU: продолжала бы слать "0" (нет значения)
+  // всё время, пока показан Home-idle — кноп видел бы, что громкость физически крутится (мотор
+  // реально едет), но без единой живой цифры на своём экране (прямая жалоба пользователя
+  // 2026-11-09: "сама громкость крутится нормально физически, просто процент от Меги не
+  // долетает" — именно в режиме Home-idle, в обычных настройках всё было ок). currentMenuItem
+  // здесь принудительно подменяется на "Volume" тем же приёмом, что уже применяется к значению
+  // ниже — этот режим только про громкость, никогда про что-то ещё
+  bool showingValue = inSettingsMode || volumeOverlayActive || homeIdleVolumeMotorActive;
   Serial2.print("MENU:");
-  Serial2.print(menuItems[currentMenuItem]);
+  if (homeIdleVolumeMotorActive) {
+    Serial2.print("Volume");
+  } else {
+    Serial2.print(menuItems[currentMenuItem]);
+  }
   Serial2.print(':');
   Serial2.print(showingValue ? '1' : '0');
   Serial2.print(':');
   if (!showingValue) {
     Serial2.println();
+    return;
+  }
+  if (homeIdleVolumeMotorActive) {
+    Serial2.println(readVolumePotPercent());
     return;
   }
   if (menuItems[currentMenuItem] == "Bass") {

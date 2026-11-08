@@ -67,3 +67,9 @@ unsigned long lastMenuDrawTime();
 // (короткий зазор DISPLAY_PARTIAL_REDRAW_MIN_GAP_MS, не полный DISPLAY_REDRAW_MIN_GAP_MS)
 void markPartialDisplayTransfer();
 
+// Выдерживает минимальный зазор перед ЛЮБОЙ полной перерисовкой (см. DISPLAY_REDRAW_MIN_GAP_MS/
+// DISPLAY_PARTIAL_REDRAW_MIN_GAP_MS в hardware_settings.h) — вызывать первой строкой в начале
+// любого нового draw*Screen(), как и все существующие draw*() в display_logic.cpp (см.
+// home_idle_screen.cpp за новым примером использования вне этого файла)
+void waitForDisplayRedrawGap();
+

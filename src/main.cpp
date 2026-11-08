@@ -30,6 +30,7 @@
 #include "voltage_sensor.h"
 #include "esp32_link.h"
 #include "frame_mirror.h"
+#include "home_idle_screen.h"
 
 String menuItems[] = {"Bass", "High", "Volume", "VU Meter", "Bypass", "Dimmer", "Color", "Source", "EQ", "Info"};
 int currentMenuItem = 0;
@@ -47,6 +48,73 @@ bool volumeOverlayActive = false;
 static int volumeOverlaySavedMenuItem = 0;
 static bool volumeOverlaySavedInSettingsMode = false;
 
+// Home-idle (см. main.h). inSettingsMode при входе в Home-idle не трогается вообще — его
+// значение не имеет смысла, пока homeIdleActive (все конкурирующие блоки отрисовки в loop()
+// проверяют !homeIdleActive), так что отдельно "сохранять" его незачем; при выходе он всегда
+// принудительно false (карусель)
+bool homeIdleActive = false;
+static unsigned long lastUserActivityTime = 0;
+static int homeIdleSavedMenuItem = 0;
+
+// true, пока мотор Volume крутится НАПРЯМУЮ из Home-idle (Up/Down с пульта/кноба или вращение
+// энкодера — см. remote_control.cpp/esp32_link.cpp/loop() ниже), в обход volumeOverlayActive —
+// нужен отдельно, иначе общий блок автостопа мотора (гейт на inSettingsMode/volumeOverlayActive)
+// никогда не остановит этот мотор, пока показан Home-idle
+bool homeIdleVolumeMotorActive = false;
+
+// Любая реально принятая команда/вращение сбрасывает таймер простоя — НИЧЕГО не меняет на
+// экране сама по себе (см. exitHomeIdleToMenu() ниже за тем, что реально выводит из Home-idle).
+// Вызывать на КАЖДОЕ входное событие, которое main.cpp/encoder.cpp/remote_control.cpp/
+// esp32_link.cpp/relay.cpp считают "пользователь тут" — вращение энкодера, любой принятый
+// ИК-кадр, любая команда CMD:, физическая кнопка Bypass
+void touchUserActivity() {
+  lastUserActivityTime = millis();
+  refreshNowPlayingMenuActivity(); // Тот же сигнал активности нужен и "визиту" из Now Playing
+}
+
+// Явный "вход в меню" из Home-idle — прямое требование пользователя 2026-11-09: "в меню можно
+// зайти только лишь средним нажатием энкодера, кнопкой пульта (Enter) либо средней кнопкой с
+// веб-морды/кнопа (CMD:'E'), а не от любого жеста". Вызывать ТОЛЬКО из этих трёх мест
+// (encoder.cpp/remote_control.cpp case IR_ENTER/esp32_link.cpp letter=='E') — ни вращение
+// энкодера, ни Up/Down, ни Bypass сюда не ведут, см. touchUserActivity() выше для них. Всегда
+// показывает обычную карусель (inSettingsMode=false), не восстанавливает тот же под-экран, что
+// был до простоя — "один раз нажал — ты в меню". Возвращает true, если Home-idle действительно
+// был показан (вызывающая сторона дальше НЕ применяет это же нажатие ещё и как обычный Enter —
+// иначе то же нажатие сразу вело бы ещё и внутрь конкретной настройки, минуя карусель)
+bool exitHomeIdleToMenu() {
+  touchUserActivity();
+  if (!homeIdleActive) {
+    return false;
+  }
+  homeIdleActive = false;
+  currentMenuItem = homeIdleSavedMenuItem;
+  inSettingsMode = false;
+  redrawCurrentScreen();
+  return true;
+}
+
+// Общий вход в Home-idle — и по таймеру простоя (см. loop() ниже), и сразу после включения
+// питания (powerOnDevices() в on_off_logic.cpp — "первое, что видишь при включении — Home Idle,
+// не меню"), одной и той же логикой, не двумя копиями
+void enterHomeIdle() {
+  // Полный выход из любого под-экрана настроек ДО показа Home-idle — тем же способом, что и
+  // обычный выход (двойной клик энкодера и т.п.). Раньше inSettingsMode просто оставался как
+  // был (например true внутри "Volume"), спрятанный под Home-idle — сам экран не перехватывал
+  // его отрисовку, но этот же флаг продолжал влиять на другие вещи, не завязанные на
+  // homeIdleActive, например мигание LED_BASS/HIGH/VOLUME_PIN (main.cpp ниже, видно живьём,
+  // прямая жалоба пользователя 2026-11-09: "в меню оно внутри остаётся, я вижу это по ведам")
+  inSettingsMode = false;
+  resetCursor();
+  encoderValue = 0;
+  stopAllMotors();
+
+  homeIdleActive = true;
+  homeIdleSavedMenuItem = currentMenuItem;
+  homeIdleResetLiveCache(); // Форсирует первую реальную отрисовку ниже, даже если значения совпадут с кэшем по случайности
+  int bassRaw, highRaw, volumeRaw;
+  homeIdleUpdateLive(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
+}
+
 // Полноэкранный показ положения ручки (drawArrowIndicator(), тот же экран, что и настоящий
 // вход в настройки), когда пользователь крутит Bass/High/Volume РУКОЙ, сидя на карусели
 // меню — см. блок обнаружения в loop(). currentMenuItem временно подставляется под нужный
@@ -54,7 +122,11 @@ static bool volumeOverlaySavedInSettingsMode = false;
 // beginVolumeOverlay(), но с собственным сохранённым состоянием и своим (не моторным)
 // таймаутом простоя (KNOB_OVERLAY_IDLE_TIMEOUT_MS) — не переиспользует volumeOverlayActive,
 // у той свой смысл (глобальный шорткат Up/Down) и своё условие выхода. -1 = не активен,
-// 0/1/2 = Bass/High/Volume
+// 0/1/2 = Bass/High/Volume. НЕ срабатывает, пока показан Home-idle (см. onCarouselIdle в
+// loop()) — прямое требование пользователя 2026-11-09: вращение любой ручки (хоть рукой, хоть
+// Up/Down с пульта/кноба) не должно показывать этот отдельный полноэкранный оверлей поверх
+// Home-idle вообще никогда, у того уже есть собственный живой показ тех же трёх значений
+// (см. homeIdleUpdateLive())
 static int knobIndicatorActiveItem = -1;
 static unsigned long knobIndicatorLastMovementTime = 0;
 static int knobOverlaySavedMenuItem = 0; // currentMenuItem на карусели ДО того, как рука взялась за ручку
@@ -137,6 +209,12 @@ static void updateNowPlaying() {
     // старого экрана прямо перед Now Playing), просто снимаем флаг напрямую
     inSettingsMode = false;
     volumeOverlayActive = false;
+    // На случай, если это восходящий фронт прямо из powerOnDevices() (автовключение из Standby
+    // ровно из-за начала этого же воспроизведения, см. loop() ниже) — та уже показала Home-idle
+    // (enterHomeIdle()) до того, как здесь выяснилось, что на самом деле играет музыка. Без
+    // явного сброса homeIdleUpdateLive() на следующем же 100мс тике перерисовал бы Home-idle
+    // поверх только что нарисованного Now Playing
+    homeIdleActive = false;
     lastRenderedText[0] = '\0'; // форсируем перерисовку блоком ниже на этом же тике
     lastRenderedSource[0] = '\0';
   } else if (!playingNow && wasPlaying) {
@@ -269,6 +347,12 @@ int eqMenuIndex() {
 void redrawCurrentScreen() {
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     drawNowPlayingScreen();
+  } else if (homeIdleActive) {
+    // На случай, если что-то когда-нибудь вызовет redrawCurrentScreen() прямо во время показа
+    // Home-idle, не через exitHomeIdleToMenu() (сейчас такого пути нет, но сохраняет
+    // инвариант "redrawCurrentScreen() всегда рисует то, что реально сейчас на экране")
+    int bassRaw, highRaw, volumeRaw;
+    drawHomeIdleScreen(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
   } else if (!inSettingsMode) {
     drawMenu();
   } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
@@ -318,27 +402,45 @@ bool sourceOverlayActive = false;
 static unsigned long sourceOverlayStart = 0;
 static int sourceOverlaySavedMenuItem = 0;
 static bool sourceOverlaySavedInSettingsMode = false;
+// true, если Set нажали прямо во время показа Home-idle — тогда по окончании оверлея нужно
+// вернуться на Home-idle (которая сама отразит новый источник в своей строке статуса), а не на
+// карусель — прямое требование пользователя 2026-11-09: "когда переключается источник, он
+// должен меняться и на idle экране"
+static bool sourceOverlayInterruptedHomeIdle = false;
 
-// Вызывается из IR_SET (remote_control.cpp) — запоминает, куда вернуться (только при первом
-// нажатии за сессию показа, повторные нажатия просто продлевают показ, не трогая
-// сохранённое состояние), и запускает/перезапускает таймер на SOURCE_OVERLAY_DURATION_MS
+// Вызывается из IR_SET/CMD:'S' (remote_control.cpp/esp32_link.cpp) — запоминает, куда
+// вернуться (только при первом нажатии за сессию показа, повторные нажатия просто продлевают
+// показ, не трогая сохранённое состояние), и запускает/перезапускает таймер на
+// SOURCE_OVERLAY_DURATION_MS
 void beginSourceOverlay() {
   if (!sourceOverlayActive) {
-    sourceOverlaySavedMenuItem = currentMenuItem;
-    sourceOverlaySavedInSettingsMode = inSettingsMode;
+    sourceOverlayInterruptedHomeIdle = homeIdleActive;
+    if (homeIdleActive) {
+      homeIdleActive = false; // Экран сейчас займёт оверлей Source — не боремся с ним за дисплей
+    } else {
+      sourceOverlaySavedMenuItem = currentMenuItem;
+      sourceOverlaySavedInSettingsMode = inSettingsMode;
+    }
     sourceOverlayActive = true;
   }
   sourceOverlayStart = millis();
 }
 
 // Вызывается из loop() каждую итерацию — как только пройдёт SOURCE_OVERLAY_DURATION_MS с
-// последнего нажатия Set, откатывает currentMenuItem/inSettingsMode и перерисовывает экран,
-// что был виден до первого нажатия
+// последнего нажатия Set, откатывает currentMenuItem/inSettingsMode (или возвращает Home-idle,
+// см. sourceOverlayInterruptedHomeIdle выше) и перерисовывает экран, что был виден до первого
+// нажатия
 void updateSourceOverlay() {
   if (sourceOverlayActive && millis() - sourceOverlayStart >= SOURCE_OVERLAY_DURATION_MS) {
     sourceOverlayActive = false;
-    currentMenuItem = sourceOverlaySavedMenuItem;
-    inSettingsMode = sourceOverlaySavedInSettingsMode;
+    if (sourceOverlayInterruptedHomeIdle) {
+      sourceOverlayInterruptedHomeIdle = false;
+      homeIdleActive = true;
+      homeIdleResetLiveCache();
+    } else {
+      currentMenuItem = sourceOverlaySavedMenuItem;
+      inSettingsMode = sourceOverlaySavedInSettingsMode;
+    }
     redrawCurrentScreen();
   }
 }
@@ -513,8 +615,19 @@ void loop() {
   if (isMuted || powerOff || nowPlayingFullscreen) {
     encoderValue = 0; // Отбрасываем накопленное вращение — навигация недоступна
   } else if (encoderValue != 0) {
-    refreshNowPlayingMenuActivity(); // Вращение энкодера тоже считается активностью в "визите" из Now Playing
-    if (!inSettingsMode) {
+    touchUserActivity();
+    if (homeIdleActive) {
+      // Вращение не открывает меню из Home-idle (см. main.h) — только явный клик энкодера
+      // (ниже, encoder.cpp) делает это. Но само вращение, как и Up/Down с пульта/кноба, всё
+      // равно крутит громкость напрямую — прямое требование пользователя 2026-11-09: "просто
+      // кручу энкодер влево-вправо, громкость тоже должна двигаться"
+      int direction = (encoderValue > 0) ? 1 : -1;
+      cancelVolumeSeek();
+      motorControl2(direction * SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+      lastMotorInputTime = millis();
+      homeIdleVolumeMotorActive = true; // остановит и сбросит сам же loop() ниже по таймауту
+      encoderValue = 0;
+    } else if (!inSettingsMode) {
       if (encoderValue > 0) {
         currentMenuItem = (currentMenuItem + 1) % MENU_ITEM_COUNT;
         Serial.print("Menu item changed to: ");
@@ -659,7 +772,7 @@ void loop() {
   // Крутящаяся иконка пункта меню в углу drawMenu(), пока пользователь сидит на карусели
   // (не зашёл в настройки). Частичное обновление тайлов (не весь экран) — см. подробности в
   // hardware_settings.h у MENU_ICON_* и в bass_volume_high_animation.h
-  if (!isMuted && !inSettingsMode && !volumeOverlayActive && !sourceOverlayActive && !powerOff && knobIndicatorActiveItem == -1 && !nowPlayingFullscreen) {
+  if (!isMuted && !inSettingsMode && !volumeOverlayActive && !sourceOverlayActive && !powerOff && knobIndicatorActiveItem == -1 && !nowPlayingFullscreen && !homeIdleActive) {
     if (menuItems[currentMenuItem] == "Bass" || menuItems[currentMenuItem] == "High" || menuItems[currentMenuItem] == "Volume") {
       animateBassVolumeHighIconPartial(MENU_ICON_X, MENU_ICON_Y);
     } else if (menuItems[currentMenuItem] == "VU Meter") {
@@ -703,6 +816,14 @@ void loop() {
       renderDbRing(bassRing, bassPercent, bassRingState);
       renderDbRing(highRing, highPercent, highRingState);
     }
+
+    // Home-idle (см. main.h) — переиспользует уже прочитанные здесь bassPercent/highPercent/
+    // volumePercent, отдельного analogRead() не делает. Сама решает, изменилось ли что-то
+    // видимое на экране (включая Bypass-ON мигание OFF/цифра), прежде чем реально дёргать SPI
+    if (homeIdleActive) {
+      homeIdleUpdateLive(bassPercent, highPercent, volumePercent);
+    }
+
     // IRremote игнорирует новый сигнал, пока явно не вызван resume() (внутри
     // handleRemoteInput()) — этот блок с усреднением потенциометров занимает заметное
     // время (до ~15-20мс), проверяем пульт сразу после, а не только в начале loop()
@@ -750,8 +871,12 @@ void loop() {
 
     // KNOB_OVERLAY_MOTOR_SETTLE_MS после любой команды на мотор (Up/Down, автовозврат) —
     // остаточное механическое "доседание" потенциометра иначе могло быть принято за
-    // настоящее ручное вращение сразу после отпускания кнопки (см. hardware_settings.h)
-    bool onCarouselIdle = !inSettingsMode && !volumeOverlayActive && !sourceOverlayActive && !isMuted && !powerOff
+    // настоящее ручное вращение сразу после отпускания кнопки (см. hardware_settings.h).
+    // !homeIdleActive — прямое требование пользователя 2026-11-09: вращение любой ручки не
+    // должно показывать этот отдельный полноэкранный оверлей поверх Home-idle вообще никогда,
+    // у того уже есть собственный живой показ тех же трёх значений (см. homeIdleUpdateLive() в
+    // блоке чтения потенциометров выше)
+    bool onCarouselIdle = !inSettingsMode && !homeIdleActive && !volumeOverlayActive && !sourceOverlayActive && !isMuted && !powerOff
         && millis() - lastMotorInputTime >= KNOB_OVERLAY_MOTOR_SETTLE_MS;
     if (onCarouselIdle) {
       bool bassSustained = sustainedKnobMovement(bassPercent, &lastBassValue, &bassKnobStreak, KNOB_OVERLAY_VALUE_THRESHOLD_DB);
@@ -836,6 +961,16 @@ void loop() {
     }
   }
 
+  // Home-idle — показывается после HOME_IDLE_TIMEOUT_MS без ЛЮБОЙ активности (см.
+  // touchUserActivity()/exitHomeIdleToMenu() в main.h). Не перехватывает экран, пока активен любой другой
+  // полноэкранный/временный режим — те уже сами решают, когда вернуть обычную карусель/настройки,
+  // и Home-idle не должен с ними соревноваться за экран
+  if (!powerOff && !isMuted && !nowPlayingActive && !nowPlayingMenuVisitActive
+      && !volumeOverlayActive && !sourceOverlayActive && knobIndicatorActiveItem == -1
+      && !homeIdleActive && millis() - lastUserActivityTime >= HOME_IDLE_TIMEOUT_MS) {
+    enterHomeIdle();
+  }
+
   // Во время анимации мигания (возврат в 0dB, дыхание Volume выше середины шкалы)
   // кольцу нужно обновляться чаще для плавности — но ТОЛЬКО пока анимация активна,
   // и без перечтения потенциометра (дёшево: просто пересчёт яркости уже известного
@@ -899,9 +1034,19 @@ void loop() {
     }
   }
 
+  // Та же остановка, но для прямого управления громкостью из Home-idle (см.
+  // homeIdleVolumeMotorActive в main.h — Up/Down и вращение энкодера на Home-idle крутят мотор
+  // Volume напрямую, намеренно НЕ через volumeOverlayActive/inSettingsMode, чтобы не показывать
+  // отдельный оверлей) — без этого отдельного блока мотор никогда не останавливался бы:
+  // ни одно из условий блока выше не истинно, пока показан Home-idle
+  if (homeIdleVolumeMotorActive && millis() - lastMotorInputTime > SLIDER_MOTOR_IDLE_TIMEOUT) {
+    motorControl2(0, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+    homeIdleVolumeMotorActive = false;
+  }
+
   // Живое обновление экрана с положением ручки Bass/High/Volume (реже, экрану такая частота не нужна)
   static unsigned long lastPotUpdate = 0;
-  if (!isMuted && (inSettingsMode || volumeOverlayActive) &&
+  if (!isMuted && !homeIdleActive && (inSettingsMode || volumeOverlayActive) &&
       (menuItems[currentMenuItem] == "Bass" || menuItems[currentMenuItem] == "High" || menuItems[currentMenuItem] == "Volume") &&
       millis() - lastPotUpdate >= 200) {
     lastPotUpdate = millis();
@@ -926,20 +1071,40 @@ void loop() {
   // не блокирует (см. temperature_sensor.cpp), поэтому handleRemoteInput() здесь не
   // обязателен так же, как у блоков выше, но не помешает
   static unsigned long lastInfoUpdate = 0;
-  if (!isMuted && inSettingsMode && menuItems[currentMenuItem] == "Info" &&
+  if (!isMuted && !homeIdleActive && inSettingsMode && menuItems[currentMenuItem] == "Info" &&
       millis() - lastInfoUpdate >= INFO_UPDATE_INTERVAL_MS) {
     lastInfoUpdate = millis();
     drawInfoScreen();
   }
 
+  // SETTINGS:/MUTE:/STREAMER:/POWER: — простые Serial2.print(), не блокируют, поэтому НЕ нужно
+  // ждать "тихое окно" (см. SENSOR_READ_QUIET_GAP_MS ниже — тот существует только ради
+  // блокирующего readMainsVoltage()). Раньше были завязаны на тот же гейт, что и блокирующий
+  // блок ниже — из-за этого SETTINGS: вообще не уходил, пока ручка активно крутится (ровно тот
+  // момент, когда lastMotorInputTime постоянно свежий), и кноб не видел обновлённое значение
+  // Bass/High/Volume прямо во время вращения — прямая жалоба пользователя 2026-11-09: "цифра
+  // положения не улетает на кноп", когда крутишь громкость именно с кнопа. Тот же быстрый
+  // интервал, что у MENU: (ESP32_LINK_MENU_SEND_INTERVAL_MS, 200мс) — тот же порядок величины,
+  // что и живое обновление на самом OLED
+  static unsigned long lastSettingsSend = 0;
+  if (millis() - lastSettingsSend >= ESP32_LINK_MENU_SEND_INTERVAL_MS) {
+    lastSettingsSend = millis();
+    // SETTINGS: не зависит от currentMenuItem/inSettingsMode (нужен кнопу даже когда он не
+    // смотрит ни на один конкретный Mega-пункт), MUTE:/STREAMER: периодически страхуют
+    // explicit-отправку в момент переключения (esp32LinkSendMute() у Mute, только периодика у
+    // Streamer — см. esp32_link.h за тем, почему последнему не нужна explicit-отправка на все
+    // 5 мест, где меняется streamerRelayOn). POWER: тут же, а не только в момент переключения —
+    // тем же принципом, что уже используется для PLAY: на стороне ESP32 ("отправляется на
+    // каждом опросе, чтобы Mega не застряла в устаревшем состоянии, если пропустила один
+    // кадр"): если ESP32 перезагрузится/переподключится, пока Mega уже выключена, она узнает
+    // реальное состояние быстро, не дожидаясь следующего нажатия
+    esp32LinkSendSettingsSnapshot();
+    esp32LinkSendMuteAndStreamer();
+    esp32LinkSendPower(!powerOff);
+  }
+
   // Температуры/напряжение на ESP32 (веб-страница) — независимо от того, открыт ли Info
-  // на самой Mega, и независимо от powerOff (см. esp32LinkSendSensors() за подробностями).
-  // POWER: тут же, а не только в момент переключения (esp32LinkSendPower() в
-  // remote_control.cpp/esp32_link.cpp/on_off_logic.cpp) — тем же принципом, что уже
-  // используется для PLAY: на стороне ESP32 ("отправляется на каждом опросе, чтобы Mega не
-  // застряла в устаревшем состоянии, если пропустила один кадр", см. esp32_link.h): если
-  // ESP32 перезагрузится/переподключится, пока Mega уже выключена, она узнает реальное
-  // состояние в течение ESP32_LINK_SENSOR_SEND_INTERVAL_MS, не дожидаясь следующего нажатия
+  // на самой Mega, и независимо от powerOff (см. esp32LinkSendSensors() за подробностями)
   static unsigned long lastSensorSend = 0;
   if (millis() - lastSensorSend >= ESP32_LINK_SENSOR_SEND_INTERVAL_MS) {
     // readMainsVoltage() блокирует ~40мс (400 analogRead(), см. voltage_sensor.cpp) — если
@@ -953,15 +1118,6 @@ void loop() {
       readAllTemperatures(temps);
       int voltage = readMainsVoltage();
       esp32LinkSendSensors(temps, voltage);
-      esp32LinkSendPower(!powerOff);
-      // Фаза 4 KnobControl — тем же таймером: SETTINGS: не зависит от currentMenuItem/
-      // inSettingsMode (нужен кнопу даже когда он не смотрит ни на один конкретный Mega-
-      // пункт), MUTE:/STREAMER: периодически страхуют explicit-отправку в момент
-      // переключения (esp32LinkSendMute() у Mute, только периодика у Streamer — см.
-      // esp32_link.h за тем, почему последнему не нужна explicit-отправка на все 5 мест,
-      // где меняется streamerRelayOn)
-      esp32LinkSendSettingsSnapshot();
-      esp32LinkSendMuteAndStreamer();
     }
   }
 }

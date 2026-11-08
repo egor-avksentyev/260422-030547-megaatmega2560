@@ -61,7 +61,7 @@ static unsigned long lastPartialDisplayTransferTime = 0;
 // чтобы drawMenu() не стартовал полную передачу прямо во время её хвоста: полный
 // DISPLAY_REDRAW_MIN_GAP_MS тут избыточен (частичная передача в разы короче полной) и заметно
 // тормозит навигацию, если применять его же
-static void waitForDisplayRedrawGap() {
+void waitForDisplayRedrawGap() {
   unsigned long now = millis();
   unsigned long sinceLastFull = now - lastDisplayTransferTime;
   if (lastDisplayTransferTime != 0 && sinceLastFull < DISPLAY_REDRAW_MIN_GAP_MS) {
