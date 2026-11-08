@@ -152,8 +152,12 @@ static void executeWebCommand(char letter) {
       // Mute/Power — исключение, применяются сразу независимо от Home-idle, как и на Now
       // Playing выше. 'E' сам только что показал карусель (если было что показывать) и дальше
       // НЕ применяется ещё и как обычный Enter — иначе одна команда сразу вела бы внутрь
-      // конкретной настройки, минуя карусель. Всё остальное просто игнорируется
-      if (letter != 'M' && letter != 'P') {
+      // конкретной настройки, минуя карусель. Up/Down (громкость) тоже исключение — должны
+      // реально крутить мотор даже при показанном Home-idle (прямое требование пользователя
+      // 2026-11-09: "громкость должна работать, просто экран не покажется"), их case ниже сам
+      // проверяет homeIdleActive, чтобы не звать beginVolumeOverlay()/drawArrowIndicator(). Всё
+      // остальное (Right/Left/Set) просто игнорируется
+      if (letter != 'M' && letter != 'P' && letter != 'U' && letter != 'D') {
         return;
       }
     }
@@ -258,7 +262,16 @@ static void executeWebCommand(char letter) {
       break;
 
     case 'U':
-      if (inSettingsMode) {
+      if (homeIdleActive) {
+        // Пока показан Home-idle, Up/Down всегда крутят громкость напрямую — глобальный
+        // шорткат, независимо от того, что сохранено под inSettingsMode (экран всё равно
+        // скрыт) — прямое требование пользователя 2026-11-09: "громкость должна работать,
+        // просто этот экран не будет показываться". Без beginVolumeOverlay()/drawArrowIndicator() —
+        // Home-idle уже сам живьём отражает реальное положение Volume (см. homeIdleUpdateLive())
+        cancelVolumeSeek();
+        motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+        lastMotorInputTime = millis();
+      } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();
           motorControl(SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
@@ -299,7 +312,12 @@ static void executeWebCommand(char letter) {
       break;
 
     case 'D':
-      if (inSettingsMode) {
+      if (homeIdleActive) {
+        // Симметрично case 'U' выше
+        cancelVolumeSeek();
+        motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+        lastMotorInputTime = millis();
+      } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();
           motorControl(-SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);

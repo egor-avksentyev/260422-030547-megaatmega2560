@@ -143,9 +143,12 @@ void handleRemoteInput() {
       // что уже применяется к ним на Now Playing (см. гейт чуть выше) — осознанные,
       // всегда-действующие кнопки, не просто навигация. Enter сам только что показал карусель
       // (если было что показывать) и дальше НЕ применяется ещё и как обычный клик Enter — иначе
-      // одно нажатие сразу вело бы внутрь конкретной настройки, минуя карусель. Всё остальное
-      // (Right/Left/Up/Down/Set) просто игнорируется, пока показан Home-idle
-      if (irCommand != IR_MUTE && irCommand != IR_POWER) {
+      // одно нажатие сразу вело бы внутрь конкретной настройки, минуя карусель. Up/Down
+      // (громкость) тоже исключение — должны реально крутить мотор даже при показанном
+      // Home-idle (прямое требование пользователя 2026-11-09: "громкость должна работать,
+      // просто экран не покажется"), их case ниже сам проверяет homeIdleActive, чтобы не звать
+      // beginVolumeOverlay()/throttledSliderRedraw(). Right/Left/Set просто игнорируются
+      if (irCommand != IR_MUTE && irCommand != IR_POWER && irCommand != IR_UP && irCommand != IR_DOWN) {
         return;
       }
     }
@@ -356,7 +359,15 @@ void handleRemoteInput() {
       case IR_UP: // Двигает мотор, пока держишь — repeat-кадры разрешены выше, а
                   // останавливает существующий таймаут простоя в main.cpp (SLIDER_MOTOR_IDLE_TIMEOUT),
                   // когда новые кадры перестают приходить (кнопку отпустили)
-        if (inSettingsMode) {
+        if (homeIdleActive) {
+          // Пока показан Home-idle, Up/Down всегда крутят громкость напрямую — глобальный
+          // шорткат, независимо от того, что сохранено под inSettingsMode (экран всё равно
+          // скрыт). Без beginVolumeOverlay()/throttledSliderRedraw() — Home-idle уже сам живьём
+          // отражает реальное положение Volume (см. homeIdleUpdateLive() в main.cpp)
+          cancelVolumeSeek();
+          motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+          lastMotorInputTime = millis();
+        } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter(); // Ручное управление пультом отменяет автовозврат после Bypass
             motorControl(SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
@@ -408,7 +419,12 @@ void handleRemoteInput() {
         }
         break;
       case IR_DOWN: // Симметрично IR_UP, в другую сторону
-        if (inSettingsMode) {
+        if (homeIdleActive) {
+          // Симметрично case IR_UP выше
+          cancelVolumeSeek();
+          motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+          lastMotorInputTime = millis();
+        } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter();
             motorControl(-SLIDER_MOTOR_SPEED, MOTOR1_IN, MOTOR1_PWM);
