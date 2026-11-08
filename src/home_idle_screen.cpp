@@ -9,56 +9,35 @@
 
 namespace {
 
-// Одна короткая черта — горит (полная линия) или нет (точка на её ближнем конце). Монохромный
-// экран: "горит/не горит" только через длину, никогда через яркость/цвет (тот же принцип, что
-// уже применён к индикатору Bypass ниже и был явно потребован для этого экрана)
-void drawGaugeTick(const uint8_t t[4], bool lit) {
-  if (lit) {
-    u8g2.drawLine(t[0], t[1], t[2], t[3]);
-  } else {
-    u8g2.drawPixel(t[0], t[1]);
-  }
+// Деления (горящие/негорящие чёрточки) заменены одной окружностью, растущей в диаметре —
+// прямое требование пользователя 2026-11-09. Не закрашенная (не drawDisc()) специально:
+// заполненная точка такого диаметра перекрыла бы цифру значения внутри (см. вызовы ниже,
+// обе рисуются вокруг одного и того же центра) — контур же оставляет цифру читаемой
+//
+// absValue/maxValue -> значение, линейно растянутое на диапазон minOut..maxOut (округление к
+// ближайшему, тот же приём, что раньше был в dbLitSteps()/litCount)
+int scaledForMagnitude(int absValue, int maxValue, int minOut, int maxOut) {
+  int clamped = (absValue > maxValue) ? maxValue : absValue;
+  int span = maxOut - minOut;
+  return minOut + (clamped * span + maxValue / 2) / maxValue;
 }
 
-// Сколько делений (0..GAUGE_DB_STEPS) горит в сторону текущего знака value — округление к
-// ближайшему, не усечение, чтобы деление "честно" загоралось на середине своего шага
-int dbLitSteps(int value) {
+// Bass/High — двусторонние (-10..+10dB): диаметр растёт с |value|, а центр окружности
+// СМЕЩАЕТСЯ от centerX влево (отрицательные) или вправо (положительные) — одна лишь величина
+// диаметра знак не показывает, поэтому знак передаётся смещением (прямой ответ пользователя на
+// уточняющий вопрос 2026-11-09)
+void drawDbDot(int centerX, int value) {
   int absValue = abs(value);
-  int steps = (absValue * GAUGE_DB_STEPS + GAUGE_DB_RANGE / 2) / GAUGE_DB_RANGE;
-  return (steps > GAUGE_DB_STEPS) ? GAUGE_DB_STEPS : steps;
-}
-
-// Bass/High — двусторонняя дуга (9 делений, центр = 0dB), заливка от центра в сторону знака
-// value — тот же принцип, что у renderDbRing() на NeoPixel-кольце (neopixel.cpp), просто на OLED
-void drawDbGauge(const uint8_t ticks[9][4], int value) {
-  int steps = dbLitSteps(value);
+  int diameter = scaledForMagnitude(absValue, GAUGE_DB_RANGE, GAUGE_DOT_MIN_DIAMETER, GAUGE_DOT_MAX_DIAMETER);
+  int offset = scaledForMagnitude(absValue, GAUGE_DB_RANGE, 0, GAUGE_DOT_MAX_OFFSET_X);
   int sign = (value > 0) - (value < 0);
-  for (int i = 0; i < 9; i++) {
-    int offset = i - GAUGE_DB_STEPS; // -4..+4
-    bool lit;
-    if (offset == 0) {
-      lit = true; // 0dB — всегда горит, опорная точка
-    } else if (sign > 0) {
-      lit = (offset > 0) && (offset <= steps);
-    } else if (sign < 0) {
-      lit = (offset < 0) && (-offset <= steps);
-    } else {
-      lit = false;
-    }
-    drawGaugeTick(ticks[i], lit);
-  }
+  u8g2.drawCircle(centerX + sign * offset, GAUGE_DOT_CENTER_Y, diameter / 2);
 }
 
-// Volume — одностороняя дуга (16 делений), заливка от начала шкалы (нижний левый разрыв) —
-// тот же принцип, что у updateVolumeRing() на NeoPixel-кольце, просто делений больше (пиксели
-// экрана, не отдельные светодиоды)
-void drawVolumeGauge(int percent) {
-  int litCount = (percent * VOLUME_GAUGE_TICK_COUNT + 50) / 100;
-  if (litCount > VOLUME_GAUGE_TICK_COUNT) litCount = VOLUME_GAUGE_TICK_COUNT;
-  if (litCount < 0) litCount = 0;
-  for (int i = 0; i < VOLUME_GAUGE_TICK_COUNT; i++) {
-    drawGaugeTick(volumeGaugeTicks[i], i < litCount);
-  }
+// Volume — односторонний (0-100%): центр не смещается (знака нет), растёт только диаметр
+void drawVolumeDot(int centerX, int percent) {
+  int diameter = scaledForMagnitude(percent, 100, GAUGE_DOT_MIN_DIAMETER, GAUGE_DOT_MAX_DIAMETER);
+  u8g2.drawCircle(centerX, GAUGE_DOT_CENTER_Y, diameter / 2);
 }
 
 // Центрирует уже отформатированный текст текущим шрифтом вокруг x (baseline — y)
@@ -100,10 +79,10 @@ void drawHomeIdleScreen(int bassValue, int highValue, int volumePercent) {
   printCentered(HOME_IDLE_VOLUME_UNIT_X, HOME_IDLE_UNIT_Y, "%");
   printCentered(HOME_IDLE_HIGH_UNIT_X, HOME_IDLE_UNIT_Y, "dB");
 
-  // --- Сами дуги ---
-  drawDbGauge(bassGaugeTicks, bassValue);
-  drawVolumeGauge(volumePercent);
-  drawDbGauge(highGaugeTicks, highValue);
+  // --- Сами индикаторы (растущие окружности, см. drawDbDot()/drawVolumeDot() выше) ---
+  drawDbDot(HOME_IDLE_BASS_VALUE_X, bassValue);
+  drawVolumeDot(HOME_IDLE_VOLUME_VALUE_X, volumePercent);
+  drawDbDot(HOME_IDLE_HIGH_VALUE_X, highValue);
 
   // --- Число/OFF ВНУТРИ каждой дуги (не под ней) ---
   char bassText[5];
