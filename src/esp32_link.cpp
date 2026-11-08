@@ -584,15 +584,34 @@ void esp32LinkSendMenu() {
   // применения оверлея — кноп остался бы без живого дБ ровно тогда, когда они нужнее всего.
   // volumeOverlayActive — такой же законный повод показать значение, как и настоящий
   // inSettingsMode, тут это один и тот же случай "Mega прямо сейчас показывает Volume
-  // пользователю", просто два разных способа туда попасть
-  bool showingValue = inSettingsMode || volumeOverlayActive;
+  // пользователю", просто два разных способа туда попасть.
+  //
+  // homeIdleVolumeMotorActive (main.h) — третий такой случай: пока показан Home-idle, Up/Down/
+  // вращение энкодера крутят Volume напрямую, намеренно НЕ трогая ни inSettingsMode, ни
+  // volumeOverlayActive, ни даже currentMenuItem (тот мог так и остаться на любом другом пункте
+  // с момента входа в Home-idle). Без этой поправки MENU: продолжала бы слать "0" (нет значения)
+  // всё время, пока показан Home-idle — кноп видел бы, что громкость физически крутится (мотор
+  // реально едет), но без единой живой цифры на своём экране (прямая жалоба пользователя
+  // 2026-11-09: "сама громкость крутится нормально физически, просто процент от Меги не
+  // долетает" — именно в режиме Home-idle, в обычных настройках всё было ок). currentMenuItem
+  // здесь принудительно подменяется на "Volume" тем же приёмом, что уже применяется к значению
+  // ниже — этот режим только про громкость, никогда про что-то ещё
+  bool showingValue = inSettingsMode || volumeOverlayActive || homeIdleVolumeMotorActive;
   Serial2.print("MENU:");
-  Serial2.print(menuItems[currentMenuItem]);
+  if (homeIdleVolumeMotorActive) {
+    Serial2.print("Volume");
+  } else {
+    Serial2.print(menuItems[currentMenuItem]);
+  }
   Serial2.print(':');
   Serial2.print(showingValue ? '1' : '0');
   Serial2.print(':');
   if (!showingValue) {
     Serial2.println();
+    return;
+  }
+  if (homeIdleVolumeMotorActive) {
+    Serial2.println(readVolumePotPercent());
     return;
   }
   if (menuItems[currentMenuItem] == "Bass") {
