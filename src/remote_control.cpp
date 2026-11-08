@@ -336,29 +336,14 @@ void handleRemoteInput() {
             drainPendingRc5Frame();
             // Надпись "mute" рисуется на всех экранах (см. drawStatusIndicators() в
             // display_logic.cpp) — перерисовываем ТЕКУЩИЙ экран (не всегда drawMenu(), иначе
-            // это скачок в карусель меню и обратно). Now Playing, если ещё активен и его не
-            // покидали через Enter — тоже "текущий экран" в этом смысле, см. main.h
-            if (nowPlayingActive && !nowPlayingMenuVisitActive) {
-              drawNowPlayingScreen();
-            } else if (!inSettingsMode) {
-              drawMenu();
-            } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
-              drawToggleSwitch(settings[currentMenuItem] == 1);
-            } else if (menuItems[currentMenuItem] == "Dimmer") {
-              // Просто перерисовка текущего экрана после Unmute — dimmerEditingDisplay НЕ
-              // сбрасываем (в отличие от свежего входа через Enter), строка остаётся той же
-              drawDimmerScreen();
-            } else if (menuItems[currentMenuItem] == "Color") {
-              drawColorScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "Source") {
-              drawSourceScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "EQ") {
-              drawEqScreen(settings[currentMenuItem]);
-            } else if (menuItems[currentMenuItem] == "Info") {
-              drawInfoScreen();
-            } else {
-              drawArrowIndicator(settings[currentMenuItem], false, false);
-            }
+            // это скачок в карусель меню и обратно). redrawCurrentScreen() (main.h) уже знает
+            // про все варианты — Now Playing/Home-idle/карусель/конкретный пункт настройки —
+            // раньше этот же набор проверок был продублирован здесь вручную и ЕЩЁ НЕ ЗНАЛ про
+            // homeIdleActive: Unmute с Home-idle всегда рисовал карусель, оставляя
+            // homeIdleActive=true висеть внутри — экран застревал ни там, ни там (ни карусель,
+            // ни Home-idle больше не обновлялись), пока что-то не поменяется (прямая жалоба
+            // пользователя 2026-11-09 — "возвращает на меню, где застопорена анимация")
+            redrawCurrentScreen();
           }
         }
         break;

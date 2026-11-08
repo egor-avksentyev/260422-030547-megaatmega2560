@@ -28,30 +28,6 @@ static unsigned long trackPosCaptureMillis = 0;
 
 // Перерисовывает экран, который сейчас должен быть виден после действия, не завязанного на
 // конкретный пункт меню (Mute/Power) — тот же принцип выбора экрана, что в
-// remote_control.cpp у IR_MUTE/IR_ENTER, продублирован здесь для третьего источника ввода
-// (см. CLAUDE.md, "два независимых источника ввода" — то же дублирование, но уже на троих)
-static void redrawAfterMuteOrPower() {
-  if (nowPlayingActive && !nowPlayingMenuVisitActive) {
-    drawNowPlayingScreen();
-  } else if (!inSettingsMode) {
-    drawMenu();
-  } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
-    drawToggleSwitch(settings[currentMenuItem] == 1);
-  } else if (menuItems[currentMenuItem] == "Dimmer") {
-    drawDimmerScreen();
-  } else if (menuItems[currentMenuItem] == "Color") {
-    drawColorScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "Source") {
-    drawSourceScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "EQ") {
-    drawEqScreen(settings[currentMenuItem]);
-  } else if (menuItems[currentMenuItem] == "Info") {
-    drawInfoScreen();
-  } else {
-    drawArrowIndicator(settings[currentMenuItem], false, false);
-  }
-}
-
 // Общий вход в настройку текущего пункта (currentMenuItem уже должен быть выставлен) — то,
 // что раньше было только внутри case 'E' (ветка !inSettingsMode), вынесено сюда для
 // переиспользования в executeWebJump() (CMD:J, Фаза 4 KnobControl) ниже
@@ -387,7 +363,13 @@ static void executeWebCommand(char letter) {
         resetMuteAnimation();
       } else {
         playUnmuteAnimation(); // Блокирует ~800мс — как и в remote_control.cpp/IR_MUTE
-        redrawAfterMuteOrPower();
+        // redrawCurrentScreen() (main.h) уже знает про все варианты — Now Playing/Home-idle/
+        // карусель/конкретный пункт настройки. Раньше здесь был свой отдельный
+        // redrawAfterMuteOrPower() с тем же набором веток вручную, но БЕЗ homeIdleActive —
+        // Unmute с Home-idle всегда рисовал карусель, оставляя homeIdleActive=true висеть
+        // внутри, и экран застревал ни там, ни там (прямая жалоба пользователя 2026-11-09 —
+        // "возвращает на меню, где застопорена анимация")
+        redrawCurrentScreen();
       }
       break;
 
