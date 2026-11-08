@@ -130,7 +130,14 @@ void handleRemoteInput() {
         && irCommand != IR_UP && irCommand != IR_DOWN) {
       return;
     }
-    refreshNowPlayingMenuActivity(); // Любая прошедшая сюда команда — активность в "визите" из Now Playing
+    // Любая прошедшая сюда команда — активность и для "визита" из Now Playing, и для Home-idle
+    // (см. main.h). Mute/Power — исключение, применяются сразу независимо от возврата
+    // touchUserActivityAndWake(), тем же принципом, что уже применяется к ним на Now Playing
+    // (см. гейт чуть выше) — это осознанные, всегда-действующие кнопки, не просто навигация
+    bool justWokeHome = touchUserActivityAndWake();
+    if (justWokeHome && irCommand != IR_MUTE && irCommand != IR_POWER) {
+      return;
+    }
 
     // Общий антидребезг для Right/Left — теперь через них проходят и repeat-кадры (см.
     // комментарий выше), нужно отличить настоящее удержание (кадры каждые ~114мс) от

@@ -30,6 +30,7 @@
 #include "voltage_sensor.h"
 #include "esp32_link.h"
 #include "frame_mirror.h"
+#include "home_idle_screen.h"
 
 String menuItems[] = {"Bass", "High", "Volume", "VU Meter", "Bypass", "Dimmer", "Color", "Source", "EQ", "Info"};
 int currentMenuItem = 0;
@@ -46,6 +47,25 @@ bool dimmerRowLocked = false; // Подтверждена ли подсвече�
 bool volumeOverlayActive = false;
 static int volumeOverlaySavedMenuItem = 0;
 static bool volumeOverlaySavedInSettingsMode = false;
+
+// Home-idle (см. main.h) — тот же приём "сохранить/восстановить", что и у volumeOverlay* выше
+bool homeIdleActive = false;
+static unsigned long lastUserActivityTime = 0;
+static int homeIdleSavedMenuItem = 0;
+static bool homeIdleSavedInSettingsMode = false;
+
+bool touchUserActivityAndWake() {
+  lastUserActivityTime = millis();
+  refreshNowPlayingMenuActivity(); // Тот же сигнал активности нужен и "визиту" из Now Playing
+  if (!homeIdleActive) {
+    return false;
+  }
+  homeIdleActive = false;
+  currentMenuItem = homeIdleSavedMenuItem;
+  inSettingsMode = homeIdleSavedInSettingsMode;
+  redrawCurrentScreen();
+  return true;
+}
 
 // Полноэкранный показ положения ручки (drawArrowIndicator(), тот же экран, что и настоящий
 // вход в настройки), когда пользователь крутит Bass/High/Volume РУКОЙ, сидя на карусели
@@ -269,6 +289,12 @@ int eqMenuIndex() {
 void redrawCurrentScreen() {
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     drawNowPlayingScreen();
+  } else if (homeIdleActive) {
+    // На случай, если что-то когда-нибудь вызовет redrawCurrentScreen() прямо во время показа
+    // Home-idle, не через touchUserActivityAndWake() (сейчас такого пути нет, но сохраняет
+    // инвариант "redrawCurrentScreen() всегда рисует то, что реально сейчас на экране")
+    int bassRaw, highRaw, volumeRaw;
+    drawHomeIdleScreen(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
   } else if (!inSettingsMode) {
     drawMenu();
   } else if (menuItems[currentMenuItem] == "VU Meter" || menuItems[currentMenuItem] == "Bypass") {
@@ -513,8 +539,11 @@ void loop() {
   if (isMuted || powerOff || nowPlayingFullscreen) {
     encoderValue = 0; // Отбрасываем накопленное вращение — навигация недоступна
   } else if (encoderValue != 0) {
-    refreshNowPlayingMenuActivity(); // Вращение энкодера тоже считается активностью в "визите" из Now Playing
-    if (!inSettingsMode) {
+    if (touchUserActivityAndWake()) {
+      // Это самое вращение разбудило Home-idle — не применяем его ещё и как обычное движение
+      // курсора/значения (см. main.h)
+      encoderValue = 0;
+    } else if (!inSettingsMode) {
       if (encoderValue > 0) {
         currentMenuItem = (currentMenuItem + 1) % MENU_ITEM_COUNT;
         Serial.print("Menu item changed to: ");
@@ -659,7 +688,7 @@ void loop() {
   // Крутящаяся иконка пункта меню в углу drawMenu(), пока пользователь сидит на карусели
   // (не зашёл в настройки). Частичное обновление тайлов (не весь экран) — см. подробности в
   // hardware_settings.h у MENU_ICON_* и в bass_volume_high_animation.h
-  if (!isMuted && !inSettingsMode && !volumeOverlayActive && !sourceOverlayActive && !powerOff && knobIndicatorActiveItem == -1 && !nowPlayingFullscreen) {
+  if (!isMuted && !inSettingsMode && !volumeOverlayActive && !sourceOverlayActive && !powerOff && knobIndicatorActiveItem == -1 && !nowPlayingFullscreen && !homeIdleActive) {
     if (menuItems[currentMenuItem] == "Bass" || menuItems[currentMenuItem] == "High" || menuItems[currentMenuItem] == "Volume") {
       animateBassVolumeHighIconPartial(MENU_ICON_X, MENU_ICON_Y);
     } else if (menuItems[currentMenuItem] == "VU Meter") {
@@ -703,6 +732,14 @@ void loop() {
       renderDbRing(bassRing, bassPercent, bassRingState);
       renderDbRing(highRing, highPercent, highRingState);
     }
+
+    // Home-idle (см. main.h) — переиспользует уже прочитанные здесь bassPercent/highPercent/
+    // volumePercent, отдельного analogRead() не делает. Сама решает, изменилось ли что-то
+    // видимое на экране (включая Bypass-ON мигание OFF/цифра), прежде чем реально дёргать SPI
+    if (homeIdleActive) {
+      homeIdleUpdateLive(bassPercent, highPercent, volumePercent);
+    }
+
     // IRremote игнорирует новый сигнал, пока явно не вызван resume() (внутри
     // handleRemoteInput()) — этот блок с усреднением потенциометров занимает заметное
     // время (до ~15-20мс), проверяем пульт сразу после, а не только в начале loop()
@@ -836,6 +873,21 @@ void loop() {
     }
   }
 
+  // Home-idle — показывается после HOME_IDLE_TIMEOUT_MS без ЛЮБОЙ активности (см.
+  // touchUserActivityAndWake() в main.h). Не перехватывает экран, пока активен любой другой
+  // полноэкранный/временный режим — те уже сами решают, когда вернуть обычную карусель/настройки,
+  // и Home-idle не должен с ними соревноваться за экран
+  if (!powerOff && !isMuted && !nowPlayingActive && !nowPlayingMenuVisitActive
+      && !volumeOverlayActive && !sourceOverlayActive && knobIndicatorActiveItem == -1
+      && !homeIdleActive && millis() - lastUserActivityTime >= HOME_IDLE_TIMEOUT_MS) {
+    homeIdleActive = true;
+    homeIdleSavedMenuItem = currentMenuItem;
+    homeIdleSavedInSettingsMode = inSettingsMode;
+    homeIdleResetLiveCache(); // Форсирует первую реальную отрисовку ниже, даже если значения совпадут с кэшем по случайности
+    int bassRaw, highRaw, volumeRaw;
+    homeIdleUpdateLive(readBassPotPercent(&bassRaw), readHighPotPercent(&highRaw), readVolumePotPercent(&volumeRaw));
+  }
+
   // Во время анимации мигания (возврат в 0dB, дыхание Volume выше середины шкалы)
   // кольцу нужно обновляться чаще для плавности — но ТОЛЬКО пока анимация активна,
   // и без перечтения потенциометра (дёшево: просто пересчёт яркости уже известного
@@ -901,7 +953,7 @@ void loop() {
 
   // Живое обновление экрана с положением ручки Bass/High/Volume (реже, экрану такая частота не нужна)
   static unsigned long lastPotUpdate = 0;
-  if (!isMuted && (inSettingsMode || volumeOverlayActive) &&
+  if (!isMuted && !homeIdleActive && (inSettingsMode || volumeOverlayActive) &&
       (menuItems[currentMenuItem] == "Bass" || menuItems[currentMenuItem] == "High" || menuItems[currentMenuItem] == "Volume") &&
       millis() - lastPotUpdate >= 200) {
     lastPotUpdate = millis();
@@ -926,7 +978,7 @@ void loop() {
   // не блокирует (см. temperature_sensor.cpp), поэтому handleRemoteInput() здесь не
   // обязателен так же, как у блоков выше, но не помешает
   static unsigned long lastInfoUpdate = 0;
-  if (!isMuted && inSettingsMode && menuItems[currentMenuItem] == "Info" &&
+  if (!isMuted && !homeIdleActive && inSettingsMode && menuItems[currentMenuItem] == "Info" &&
       millis() - lastInfoUpdate >= INFO_UPDATE_INTERVAL_MS) {
     lastInfoUpdate = millis();
     drawInfoScreen();

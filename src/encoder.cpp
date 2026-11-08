@@ -55,7 +55,13 @@ void checkEncoderButton() {
       wasPressed = isPressed;
       return;
     }
-    refreshNowPlayingMenuActivity(); // Клик внутри уже начатого "визита" в меню — тоже активность
+    if (touchUserActivityAndWake()) {
+      // Этот клик только разбудил Home-idle (см. main.h) — не входим/выходим из настроек
+      // этим же нажатием, иначе один клик делал бы сразу два разных действия подряд
+      lastButtonPressTime = currentTime;
+      wasPressed = isPressed;
+      return;
+    }
 
     pressStartTime = currentTime;
     longPressHandled = false;

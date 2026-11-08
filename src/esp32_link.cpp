@@ -101,7 +101,9 @@ static void executeWebJump(int index) {
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     exitNowPlayingToMenu();
   } else {
-    refreshNowPlayingMenuActivity();
+    // 'J' это явный прыжок в конкретный пункт с кнопа — всегда реально выполняется (как
+    // Mute/Power), а не просто "будит" Home-idle (см. main.h); возврат игнорируем намеренно
+    touchUserActivityAndWake();
   }
   if (powerOff || isMuted) {
     return;
@@ -122,6 +124,7 @@ static void executeWebJump(int index) {
 // RC5, у этого канала нет проблемы "то же физическое нажатие пришло дважды кадрами", каждая
 // строка CMD: — уже одно осознанное действие с браузерной стороны (см. web_control.cpp)
 static void executeWebCommand(char letter) {
+  bool justWokeHome = false; // См. main.h — остаётся false на ветке Now Playing ниже, ей неактуально
   if (nowPlayingActive && !nowPlayingMenuVisitActive) {
     // Тот же гейт, что в remote_control.cpp/encoder.cpp — Enter выпускает в меню, Mute/Power
     // работают всегда, Up/Down тоже пропущены (регулировка громкости с веб-страницы во время
@@ -136,13 +139,19 @@ static void executeWebCommand(char letter) {
       return;
     }
   } else {
-    refreshNowPlayingMenuActivity();
+    justWokeHome = touchUserActivityAndWake();
   }
 
   if (powerOff && letter != 'P') {
     return;
   }
   if (isMuted && letter != 'M' && letter != 'P') {
+    return;
+  }
+  // Эта команда только разбудила Home-idle (см. main.h) — не применяем её ещё и как обычную
+  // команду, тем же принципом, что уже применяется к пульту (remote_control.cpp). Mute/Power —
+  // исключение, те всегда применяются сразу
+  if (justWokeHome && letter != 'M' && letter != 'P') {
     return;
   }
 
