@@ -124,6 +124,13 @@ bool streamerPersistentPreference();
 // внутреннем таймере, который сбрасывает touchUserActivity() ниже
 extern bool homeIdleActive;
 
+// true, пока мотор Volume крутится НАПРЯМУЮ из Home-idle (Up/Down с пульта/веб-морды/кнопа или
+// вращение энкодера, см. remote_control.cpp/esp32_link.cpp/main.cpp) — в обход
+// volumeOverlayActive, чтобы не показывать отдельный полноэкранный оверлей. Выставлять в true
+// на каждую реальную команду этому мотору из этих мест; main.cpp (loop()) сам остановит мотор
+// и сбросит флаг в false по SLIDER_MOTOR_IDLE_TIMEOUT, как и у остальных моторных таймаутов
+extern bool homeIdleVolumeMotorActive;
+
 // Сбрасывает таймер простоя Home-idle (и заодно refreshNowPlayingMenuActivity() — тот же
 // сигнал нужен и "визиту" из Now Playing) — НЕ меняет то, что показано на экране. Вызывать на
 // любое реально принятое входное событие (вращение энкодера, любой принятый кадр с пульта,

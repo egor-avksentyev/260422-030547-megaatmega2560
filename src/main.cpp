@@ -56,6 +56,12 @@ bool homeIdleActive = false;
 static unsigned long lastUserActivityTime = 0;
 static int homeIdleSavedMenuItem = 0;
 
+// true, пока мотор Volume крутится НАПРЯМУЮ из Home-idle (Up/Down с пульта/кноба или вращение
+// энкодера — см. remote_control.cpp/esp32_link.cpp/loop() ниже), в обход volumeOverlayActive —
+// нужен отдельно, иначе общий блок автостопа мотора (гейт на inSettingsMode/volumeOverlayActive)
+// никогда не остановит этот мотор, пока показан Home-idle
+bool homeIdleVolumeMotorActive = false;
+
 // Любая реально принятая команда/вращение сбрасывает таймер простоя — НИЧЕГО не меняет на
 // экране сама по себе (см. exitHomeIdleToMenu() ниже за тем, что реально выводит из Home-idle).
 // Вызывать на КАЖДОЕ входное событие, которое main.cpp/encoder.cpp/remote_control.cpp/
@@ -582,9 +588,15 @@ void loop() {
   } else if (encoderValue != 0) {
     touchUserActivity();
     if (homeIdleActive) {
-      // Простое вращение не открывает меню из Home-idle (см. main.h) — только явный клик
-      // энкодера (ниже, encoder.cpp) делает это. Само вращение тут просто сбрасывает таймер
-      // простоя и ничего не меняет на экране
+      // Вращение не открывает меню из Home-idle (см. main.h) — только явный клик энкодера
+      // (ниже, encoder.cpp) делает это. Но само вращение, как и Up/Down с пульта/кноба, всё
+      // равно крутит громкость напрямую — прямое требование пользователя 2026-11-09: "просто
+      // кручу энкодер влево-вправо, громкость тоже должна двигаться"
+      int direction = (encoderValue > 0) ? 1 : -1;
+      cancelVolumeSeek();
+      motorControl2(direction * SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+      lastMotorInputTime = millis();
+      homeIdleVolumeMotorActive = true; // остановит и сбросит сам же loop() ниже по таймауту
       encoderValue = 0;
     } else if (!inSettingsMode) {
       if (encoderValue > 0) {
@@ -991,6 +1003,16 @@ void loop() {
         endVolumeOverlay();
       }
     }
+  }
+
+  // Та же остановка, но для прямого управления громкостью из Home-idle (см.
+  // homeIdleVolumeMotorActive в main.h — Up/Down и вращение энкодера на Home-idle крутят мотор
+  // Volume напрямую, намеренно НЕ через volumeOverlayActive/inSettingsMode, чтобы не показывать
+  // отдельный оверлей) — без этого отдельного блока мотор никогда не останавливался бы:
+  // ни одно из условий блока выше не истинно, пока показан Home-idle
+  if (homeIdleVolumeMotorActive && millis() - lastMotorInputTime > SLIDER_MOTOR_IDLE_TIMEOUT) {
+    motorControl2(0, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
+    homeIdleVolumeMotorActive = false;
   }
 
   // Живое обновление экрана с положением ручки Bass/High/Volume (реже, экрану такая частота не нужна)

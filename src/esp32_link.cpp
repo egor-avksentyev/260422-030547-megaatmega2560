@@ -271,6 +271,7 @@ static void executeWebCommand(char letter) {
         cancelVolumeSeek();
         motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
         lastMotorInputTime = millis();
+        homeIdleVolumeMotorActive = true; // main.cpp сам остановит мотор по таймауту (см. main.h)
       } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();
@@ -317,6 +318,7 @@ static void executeWebCommand(char letter) {
         cancelVolumeSeek();
         motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
         lastMotorInputTime = millis();
+        homeIdleVolumeMotorActive = true;
       } else if (inSettingsMode) {
         if (menuItems[currentMenuItem] == "Bass") {
           cancelBassRecenter();

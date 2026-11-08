@@ -367,6 +367,7 @@ void handleRemoteInput() {
           cancelVolumeSeek();
           motorControl2(SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
           lastMotorInputTime = millis();
+          homeIdleVolumeMotorActive = true; // main.cpp сам остановит мотор по таймауту (см. main.h)
         } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter(); // Ручное управление пультом отменяет автовозврат после Bypass
@@ -424,6 +425,7 @@ void handleRemoteInput() {
           cancelVolumeSeek();
           motorControl2(-SLIDER_MOTOR_SPEED, MOTOR3_IN1, MOTOR3_IN2, MOTOR3_PWM1, MOTOR3_PWM2);
           lastMotorInputTime = millis();
+          homeIdleVolumeMotorActive = true;
         } else if (inSettingsMode) {
           if (menuItems[currentMenuItem] == "Bass") {
             cancelBassRecenter();
