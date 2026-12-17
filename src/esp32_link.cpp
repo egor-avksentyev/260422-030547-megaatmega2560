@@ -95,6 +95,21 @@ static void executeWebJump(int index) {
   enterSettingsModeForCurrentItem();
 }
 
+// CMD:V<percent> — новое (голосовой ассистент на кнобе, см. ARCHITECTURE.md/концепцию
+// ассистента): абсолютная цель Volume в процентах, присылается компаньоном после разбора
+// голосовой команды (и относительной "на X% больше/меньше", и абсолютной "на X%" — в обоих
+// случаях компаньон сам вычисляет итоговый %, сюда прилетает уже готовое число). В отличие
+// от 'U'/'D' ниже (держать — крутить мотор вручную, пока не отпустят), здесь используется
+// тот же фоновый auto-seek, что и у requestVolumeSeek() при восстановлении из EEPROM на
+// включении питания — просто один раз задаём цель, а updateVolumeSeek() в loop() сам
+// доводит мотор и останавливает, без какого-либо кода здесь для этого. Намеренно НЕ
+// гейтится nowPlayingActive/homeIdleActive, тем же принципом, что уже есть у 'M'/'P'/'U'/'D'
+// в этих состояниях выше по файлу — это прямое физическое действие с громкостью, не
+// навигация по меню, значит должно отрабатывать независимо от того, какой сейчас экран
+static void executeWebVolumeSeek(int targetPercent) {
+  requestVolumeSeek(constrain(targetPercent, 0, 100));
+}
+
 // Диспетчер команд с веб-страницы (CMD:<letter>, см. esp32_link.h) — letter один из
 // R/L/E/U/D/M/P/S (right/left/enter/up/down/mute/power/set), тот же словарь, что
 // WEB_ACTIONS в web_control.cpp на ESP32. Намеренно НЕ переиспользует switch в
@@ -445,6 +460,8 @@ static void handleLine(char* line) {
     // здесь, до executeWebCommand() (та видит только один char, ей тут делать нечего)
     if (line[4] == 'J' && line[5] != '\0') {
       executeWebJump(atoi(line + 5));
+    } else if (line[4] == 'V' && line[5] != '\0') {
+      executeWebVolumeSeek(atoi(line + 5));
     } else {
       executeWebCommand(line[4]);
     }
