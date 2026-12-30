@@ -26,6 +26,11 @@ static long trackPosMs = 0;
 static long trackLenMs = 0;
 static unsigned long trackPosCaptureMillis = 0;
 
+// Вперёд, bypassMenuIndex() определена ниже (была первой, кому этот индекс понадобился за
+// пределами текущего пункта, см. её собственный комментарий) — executeWebBypass() выше по
+// файлу уже нуждается в нём
+static int bypassMenuIndex();
+
 // Перерисовывает экран, который сейчас должен быть виден после действия, не завязанного на
 // конкретный пункт меню (Mute/Power) — тот же принцип выбора экрана, что в
 // Общий вход в настройку текущего пункта (currentMenuItem уже должен быть выставлен) — то,
@@ -93,6 +98,152 @@ static void executeWebJump(int index) {
   }
   currentMenuItem = index;
   enterSettingsModeForCurrentItem();
+}
+
+// CMD:V<percent> — новое (голосовой ассистент на кнобе, см. ARCHITECTURE.md/концепцию
+// ассистента): абсолютная цель Volume в процентах, присылается компаньоном после разбора
+// голосовой команды (и относительной "на X% больше/меньше", и абсолютной "на X%" — в обоих
+// случаях компаньон сам вычисляет итоговый %, сюда прилетает уже готовое число). В отличие
+// от 'U'/'D' ниже (держать — крутить мотор вручную, пока не отпустят), здесь используется
+// тот же фоновый auto-seek, что и у requestVolumeSeek() при восстановлении из EEPROM на
+// включении питания — просто один раз задаём цель, а updateVolumeSeek() в loop() сам
+// доводит мотор и останавливает, без какого-либо кода здесь для этого. Намеренно НЕ
+// гейтится nowPlayingActive/homeIdleActive, тем же принципом, что уже есть у 'M'/'P'/'U'/'D'
+// в этих состояниях выше по файлу — это прямое физическое действие с громкостью, не
+// навигация по меню, значит должно отрабатывать независимо от того, какой сейчас экран
+static void executeWebVolumeSeek(int targetPercent) {
+  requestVolumeSeek(constrain(targetPercent, 0, 100));
+}
+
+// CMD:B<db>/CMD:H<db> — голосовой ассистент, абсолютная цель Bass/High в дБ (-10..+10,
+// bassPotCalValue[]/highPotCalValue[] в hardware_settings.h). Та же идея, что у
+// executeWebVolumeSeek() выше, но raw-цель для requestBassSeek()/requestHighSeek() нужно
+// сперва посчитать обратной интерполяцией (valueToRaw(), motor_position.cpp) — в отличие от
+// Volume, та принимает готовый %, эти две — только raw ADC
+static void executeWebBassSeek(int targetDb) {
+  // cancelBassRecenter() первым — сбрасывает eqActive и settings[eqMenuIndex()] на Flat (ручное
+  // вмешательство в Bass рвёт соответствие EQ-пресету, см. motor_driver_logic.cpp; живая жалоба
+  // 2026-12-20 — голосовое "поставь бас +5" должно сбрасывать EQ точно так же, как энкодер/ИК),
+  // requestBassSeek() сразу следом сам заново выставляет нужный seek-таргет
+  cancelBassRecenter();
+  requestBassSeek(valueToRaw(constrain(targetDb, -10, 10), bassPotCalRaw, bassPotCalValue, bassPotCalPoints));
+}
+
+static void executeWebHighSeek(int targetDb) {
+  cancelHighRecenter(); // Симметрично executeWebBassSeek() выше
+  requestHighSeek(valueToRaw(constrain(targetDb, -10, 10), highPotCalRaw, highPotCalValue, highPotCalPoints));
+}
+
+// CMD:O<index> — голосовой ассистент, абсолютный выбор Source (0=AUX/1=CD/2=DAT, см.
+// sourceNames[] в hardware_settings.h) — в отличие от 'S'/U/D выше (которые только
+// листают), сразу ставит конкретный индекс. Независимо от того, какой пункт сейчас открыт на
+// экране (тот же принцип, что у CMD:V) — редрисовка экрана Source только если он и так уже
+// показан, иначе ничего на экране не меняется
+static void executeWebSourceSelect(int index) {
+  if (index < 0 || index >= SOURCE_COUNT) {
+    return;
+  }
+  settings[sourceMenuIndex()] = index;
+  applySourceSelection();
+  if (inSettingsMode && menuItems[currentMenuItem] == "Source") {
+    drawSourceScreen(settings[currentMenuItem]);
+  }
+}
+
+// CMD:Q<index> — голосовой ассистент, абсолютный выбор EQ-пресета (0..EQ_COUNT-1,
+// eqPresets[] в hardware_settings.h), симметрично executeWebSourceSelect() выше
+static void executeWebEqSelect(int index) {
+  if (index < 0 || index >= EQ_COUNT) {
+    return;
+  }
+  settings[eqMenuIndex()] = index;
+  applyEqPreset(index);
+  if (inSettingsMode && menuItems[currentMenuItem] == "EQ") {
+    drawEqScreen(settings[currentMenuItem]);
+  }
+}
+
+// Регистронезависимое сравнение строк — свой, не strcasecmp() (гарантий его наличия в
+// avr-libc на этой платформе не проверяли, а функция тривиальная)
+static bool namesEqualIgnoreCase(const char* a, const char* b) {
+  while (*a && *b) {
+    char ca = *a, cb = *b;
+    if (ca >= 'A' && ca <= 'Z') ca += 32;
+    if (cb >= 'A' && cb <= 'Z') cb += 32;
+    if (ca != cb) {
+      return false;
+    }
+    a++;
+    b++;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
+// CMD:C<name> — голосовой ассистент, абсолютный выбор цвета по имени (ringColorPalette[] в
+// hardware_settings.h, например "Red"/"Blue" — те же английские идентификаторы, что видны на
+// экране Color независимо от выбранного на кнобе языка, см. i18n.h KnobControl-репозитория).
+// В отличие от CMD:O/CMD:Q (числовой индекс) здесь компаньону не нужно знать нумерацию
+// 41-цветной палитры — название ищется прямо здесь
+static void executeWebColorSelect(const char* name) {
+  for (int i = 0; i < RING_COLOR_COUNT; i++) {
+    if (namesEqualIgnoreCase(ringColorPalette[i].name, name)) {
+      settings[colorMenuIndex()] = i;
+      applyRingColorScheme();
+      saveSettings();
+      if (inSettingsMode && menuItems[currentMenuItem] == "Color") {
+        drawColorScreen(settings[currentMenuItem]);
+      }
+      return;
+    }
+  }
+  Serial.print("[esp32_link] неизвестный цвет CMD:C ");
+  Serial.println(name);
+}
+
+// CMD:N<0|1> — голосовой ассистент, абсолютное вкл/выкл VU Meter (реле RELAY_PIN_VU_METER).
+// В отличие от 'R'/'L' выше (case 'R'/case 'L' в executeWebCommand()), которые ставят
+// VU Meter/Bypass только если currentMenuItem прямо сейчас указывает на нужный пункт, здесь —
+// абсолютное действие независимо от того, что сейчас на экране (тот же принцип, что у
+// CMD:V/CMD:M/CMD:P)
+static void executeWebVuMeter(int on) {
+  settings[vuMeterMenuIndex()] = on ? 1 : 0;
+  digitalWrite(RELAY_PIN_VU_METER, on ? HIGH : LOW);
+  if (inSettingsMode && menuItems[currentMenuItem] == "VU Meter") {
+    drawToggleSwitch(on != 0);
+  }
+}
+
+// CMD:Y<0|1> — голосовой ассистент, абсолютное вкл/выкл Bypass, симметрично
+// executeWebVuMeter() выше
+static void executeWebBypass(int on) {
+  settings[bypassMenuIndex()] = on ? 1 : 0;
+  applyBypassState();
+  triggerBypassAnim();
+  if (inSettingsMode && menuItems[currentMenuItem] == "Bypass") {
+    drawToggleSwitch(on != 0);
+  }
+}
+
+// CMD:G<percent>/CMD:I<percent> — голосовой ассистент, абсолютная яркость колец (LED, G) и
+// дисплея (Display, I) в пункте меню Dimmer — в отличие от 'R'/'L' (шаг +-5%), сразу
+// устанавливают конкретный процент. 'D'/'I' заняты другими командами ('D' — ручное вращение
+// мотора), поэтому яркость дисплея — 'I' (Intensity), а не 'D'
+static void executeWebRingBrightness(int percent) {
+  settings[dimmerMenuIndex()] = constrain(percent, 0, 100);
+  applyRingDimmer();
+  saveSettings();
+  if (inSettingsMode && menuItems[currentMenuItem] == "Dimmer") {
+    drawDimmerScreen();
+  }
+}
+
+static void executeWebDisplayBrightness(int percent) {
+  displayBrightness = constrain(percent, 0, 100);
+  applyDisplayBrightness();
+  saveSettings();
+  if (inSettingsMode && menuItems[currentMenuItem] == "Dimmer") {
+    drawDimmerScreen();
+  }
 }
 
 // Диспетчер команд с веб-страницы (CMD:<letter>, см. esp32_link.h) — letter один из
@@ -445,6 +596,26 @@ static void handleLine(char* line) {
     // здесь, до executeWebCommand() (та видит только один char, ей тут делать нечего)
     if (line[4] == 'J' && line[5] != '\0') {
       executeWebJump(atoi(line + 5));
+    } else if (line[4] == 'V' && line[5] != '\0') {
+      executeWebVolumeSeek(atoi(line + 5));
+    } else if (line[4] == 'B' && line[5] != '\0') {
+      executeWebBassSeek(atoi(line + 5));
+    } else if (line[4] == 'H' && line[5] != '\0') {
+      executeWebHighSeek(atoi(line + 5));
+    } else if (line[4] == 'O' && line[5] != '\0') {
+      executeWebSourceSelect(atoi(line + 5));
+    } else if (line[4] == 'Q' && line[5] != '\0') {
+      executeWebEqSelect(atoi(line + 5));
+    } else if (line[4] == 'C' && line[5] != '\0') {
+      executeWebColorSelect(line + 5);
+    } else if (line[4] == 'N' && line[5] != '\0') {
+      executeWebVuMeter(atoi(line + 5));
+    } else if (line[4] == 'Y' && line[5] != '\0') {
+      executeWebBypass(atoi(line + 5));
+    } else if (line[4] == 'G' && line[5] != '\0') {
+      executeWebRingBrightness(atoi(line + 5));
+    } else if (line[4] == 'I' && line[5] != '\0') {
+      executeWebDisplayBrightness(atoi(line + 5));
     } else {
       executeWebCommand(line[4]);
     }

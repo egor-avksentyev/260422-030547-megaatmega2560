@@ -140,6 +140,7 @@ int lastDrawnHigh = kNotDrawnYet;
 int lastDrawnVolume = kNotDrawnYet;
 bool lastDrawnShowOff = false;
 bool lastDrawnBypassOn = false;
+int lastDrawnSource = kNotDrawnYet;
 } // namespace
 
 void homeIdleResetLiveCache() {
@@ -148,13 +149,20 @@ void homeIdleResetLiveCache() {
   lastDrawnVolume = kNotDrawnYet;
   lastDrawnShowOff = false;
   lastDrawnBypassOn = false;
+  lastDrawnSource = kNotDrawnYet;
 }
 
 void homeIdleUpdateLive(int bassValue, int highValue, int volumePercent) {
   bool bypassOn = settings[4] == 1;
   bool showOff = bypassOn && ((millis() / HOME_IDLE_BYPASS_OFF_CYCLE_MS) % 2 == 1);
+  // Источник (settings[sourceMenuIndex()]) не меняется от вращения ручек — раньше не входил в
+  // этот dirty-check вообще, из-за чего смена Source голосом (CMD:O, settings[] меняется
+  // напрямую, не через физическое вращение) молча игнорировалась: Bass/High/Volume/Bypass не
+  // менялись, функция считала "на экране ничего не изменилось" и пропускала перерисовку, хотя
+  // drawHomeIdleScreen() сам по себе рисует источник правильно (живая жалоба 2026-12-20)
+  int sourceIdx = constrain(settings[sourceMenuIndex()], 0, SOURCE_COUNT - 1);
   if (bassValue == lastDrawnBass && highValue == lastDrawnHigh && volumePercent == lastDrawnVolume
-      && showOff == lastDrawnShowOff && bypassOn == lastDrawnBypassOn) {
+      && showOff == lastDrawnShowOff && bypassOn == lastDrawnBypassOn && sourceIdx == lastDrawnSource) {
     return; // Ничего, что видно на экране, не изменилось — не дёргаем SPI зря
   }
   lastDrawnBass = bassValue;
@@ -162,5 +170,6 @@ void homeIdleUpdateLive(int bassValue, int highValue, int volumePercent) {
   lastDrawnVolume = volumePercent;
   lastDrawnShowOff = showOff;
   lastDrawnBypassOn = bypassOn;
+  lastDrawnSource = sourceIdx;
   drawHomeIdleScreen(bassValue, highValue, volumePercent);
 }

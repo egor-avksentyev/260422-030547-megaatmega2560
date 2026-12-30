@@ -152,11 +152,18 @@ bool isVolumeSeeking() {
 void cancelBassRecenter() {
   bassSeeking = false;
   eqActive = false; // Ручное вмешательство в Bass — выбранный EQ-пресет больше не актуален
+  // Пункт меню EQ должен визуально откатываться на "Flat" (индекс 0), раз физическое
+  // положение больше не соответствует выбранному пресету (2026-12-20, жалоба live — после
+  // ручной правки Bass/High экран EQ продолжал показывать старый пресет). Безопасно и при
+  // выключении питания (см. единственный не-"ручной" вызов этой функции, on_off_logic.cpp
+  // powerOffDevices()) — saveEqStateOnShutdown() к этому моменту уже отработал раньше
+  settings[eqMenuIndex()] = 0;
 }
 
 void cancelHighRecenter() {
   highSeeking = false;
   eqActive = false; // Ручное вмешательство в High — выбранный EQ-пресет больше не актуален
+  settings[eqMenuIndex()] = 0; // Симметрично cancelBassRecenter() выше
 }
 
 void updateBassHighRecenter() {
